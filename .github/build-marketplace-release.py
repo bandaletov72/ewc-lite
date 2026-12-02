@@ -39,7 +39,7 @@ if not all(re.fullmatch(r'\d+\.\d+\.\d+', value) for value in [version, shop_ver
 
 module_pattern = re.compile(r'admin/shop/(?:\.htaccess|[a-z][a-z0-9-]*\.(?:php|css))')
 engine_pattern = re.compile(
-    r'(?:app|admin)/[a-z][a-z0-9_-]*\.php|templates/[a-z][a-z0-9_-]*\.php'
+    r'(?:app|admin)/[a-z][a-z0-9_-]*\.php|templates/(?:(?:components|iblock)/)?[a-z][a-z0-9_-]*\.php'
     r'|templates/(?:css/site\.css|js/(?:site|admin)\.js)|router\.php|update\.php|\.htaccess'
 )
 docs_pattern = re.compile(r'docs/(?:content-api\.md|dezinfektori\.md|marketplace\.md|admin-faq(?:\.en)?\.md|help/(?:[a-z]{2}/)?[A-Za-z0-9-]+\.md)|admin/languages/zh\.php|README\.md')
