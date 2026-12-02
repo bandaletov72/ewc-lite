@@ -531,3 +531,7 @@ Aktivieren Sie im Produkteditor die schnelle Abholbestellung. Die Schaltfläche 
 
 
 - Richten Sie den privaten GPT unter KI → REST API ein. Die Mediathek verwaltet Ordner und Mehrfach-Uploads, der Bereich Benutzer Registrierung und Anmeldung.
+
+## Marketplace-Vorlagen übernehmen
+
+Vorlagen zum Ersetzen auswählen. Die bisherigen Versionen werden zuerst gesichert. Marketplace-Vorlagensicherungen → Wiederherstellen. Das Aussehen kann vom CSS des ursprünglichen Themes abhängen.

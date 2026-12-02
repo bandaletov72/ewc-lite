@@ -535,3 +535,7 @@ Enable Quick pickup order by phone in the product editor. The Order button opens
 
 
 - Configure a private GPT in AI → REST API. The Media library handles folders and batch uploads, and Users handles registration and sign-in.
+
+## Get Marketplace templates
+
+Choose templates to replace. Current versions will be saved in Backups first. Marketplace template backups → Restore. Appearance may depend on the source theme’s CSS.

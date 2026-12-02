@@ -531,3 +531,7 @@ Ative a encomenda rápida para recolha na ficha do produto. O botão Encomendar 
 
 
 - Configure um GPT privado em IA → REST API. A biblioteca multimédia gere pastas e envios em lote. Utilizadores controla o registo e a entrada.
+
+## Obter modelos do marketplace
+
+Escolha os modelos a substituir. As versões atuais serão salvas antes. Backups de modelos do marketplace → Restaurar. A aparência pode depender do CSS do tema original.

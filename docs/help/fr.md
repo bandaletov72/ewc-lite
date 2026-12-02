@@ -531,3 +531,7 @@ Activez la commande rapide à retirer dans la fiche produit. Le bouton Commander
 
 
 - Configurez un GPT privé dans IA → REST API. La médiathèque gère les dossiers et les envois groupés. Utilisateurs gère l’inscription et la connexion.
+
+## Obtenir les modèles Marketplace
+
+Choisissez les modèles à remplacer. Les versions actuelles seront sauvegardées. Sauvegardes des modèles Marketplace → Restaurer. L’apparence peut dépendre du CSS du thème source.

@@ -531,3 +531,7 @@ Bật đặt nhanh để nhận tại cửa hàng trong trình chỉnh sửa s�
 
 
 - Cấu hình GPT riêng tư trong AI → REST API. Thư viện hỗ trợ thư mục và tải hàng loạt. Mục Người dùng quản lý đăng ký và đăng nhập.
+
+## Lấy mẫu Marketplace
+
+Chọn mẫu cần thay thế. Phiên bản hiện tại sẽ được sao lưu trước. Bản sao lưu mẫu Marketplace → Khôi phục. Giao diện có thể phụ thuộc vào CSS của chủ đề nguồn.

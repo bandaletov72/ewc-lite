@@ -531,3 +531,7 @@ Activa el pedido rápido para recogida en la ficha del producto. El botón Pedir
 
 
 - Configura un GPT privado en IA → REST API. La biblioteca multimedia gestiona carpetas y cargas múltiples. Usuarios controla el registro y el inicio de sesión.
+
+## Obtener plantillas del mercado
+
+Seleccione las plantillas que desea reemplazar. Las versiones actuales se guardarán antes. Copias de plantillas del mercado → Restaurar. La apariencia puede depender del CSS del tema original.
