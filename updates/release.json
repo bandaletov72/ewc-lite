@@ -1,6 +1,6 @@
 {
-  "version": "1.6.113",
-  "baseVersion": "1.6.112",
+  "version": "1.6.114",
+  "baseVersion": "1.6.113",
   "shopVersion": "1.5.7",
-  "notes": "Тема Eurowebcart на 11 языках и статус совместимости со старой EWC в обновлениях."
+  "notes": "Тема Eurowebcart доступна для установки в каталоге тем."
 }
