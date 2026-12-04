@@ -380,6 +380,7 @@ function forum_module_moderate(string $section, string $topic, string $action, s
         } else throw new RuntimeException('Invalid action.');
         $data['moderation'][$topic] = $state;
         admin_write_record(SITE_ROOT . '/data/.forum-section-' . $section . '.php', $data, 8388608);
+        forum_module_search_refresh($section, $topic, $data);
     } finally { fclose($lock); }
 }
 
@@ -470,6 +471,7 @@ function forum_module_post(string $section, string $topic, string $title, string
             } else throw new RuntimeException('Forum topic not found.');
         }
         admin_write_record(SITE_ROOT . '/data/.forum-section-' . $section . '.php', $data, 8388608);
+        forum_module_search_refresh($section, $topic, $data);
         return $topic;
     } finally { fclose($lock); }
 }
@@ -551,6 +553,102 @@ function forum_module_title_parts(string $title): array
     if (preg_match('/\A\[icon=(comments|circle-question|lightbulb|wrench|bug|bullhorn|code|star|heart)\]/', $title, $m))
         return [$m[1], substr($title, strlen($m[0]))];
     return ['', $title];
+}
+
+function forum_module_search_text(string $text): string
+{
+    $text = preg_replace('~<br\s*/?>~i', ' ', $text) ?? $text;
+    $text = html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    return trim(preg_replace('/\s+/u', ' ', preg_replace('/\[\/?[a-z]+(?:=[^\]]*)?\]/iu', ' ', $text) ?? $text) ?? $text);
+}
+
+function forum_module_search_topic(string $section, string $topic, array $data): array
+{
+    if (!empty(forum_module_moderation($data, $topic)['deleted'])) return [];
+    list(, $title) = forum_module_title_parts(forum_module_topic_title($section, $topic, $data));
+    $rows = []; $position = 0;
+    foreach (forum_module_posts($section, $topic, $data) as $post) {
+        $position++;
+        $rows[] = ['title'=>forum_module_search_text($title), 'text'=>forum_module_search_text((string)($post['message'] ?? '')),
+            'author'=>(string)($post['author'] ?? ''), 'time'=>(int)($post['time'] ?? 0), 'position'=>$position];
+    }
+    return $rows;
+}
+
+/** Called while holding the forum write lock, so searches follow edits and deletions. */
+function forum_module_search_refresh(string $section, string $topic, array $data): void
+{
+    $file = SITE_ROOT . '/data/.forum-search-' . $section . '.php';
+    if (!is_file($file)) return;
+    try {
+        $index = site_read_record($file, 33554432);
+        $rows = forum_module_search_topic($section, $topic, $data);
+        if ($rows) $index[$topic] = $rows; else unset($index[$topic]);
+        admin_write_record($file, $index, 33554432);
+    } catch (Throwable $error) { @unlink($file); }
+}
+
+function forum_module_search_rebuild(): int
+{
+    $lock = admin_lock(); $total = 0;
+    try {
+        foreach (forum_module_sections(true) as $section => $definition) {
+            $section = (string)$section; $data = forum_module_new_data($section); $ids = [];
+            $lines = preg_split('/\r\n|\r|\n/', rtrim(forum_module_read('data/' . $section . '/topics.txt'), "\r\n"));
+            for ($i = 3; $i < count($lines); $i += 5) if (ctype_digit(trim($lines[$i]))) $ids[trim($lines[$i])] = true;
+            foreach (array_keys(is_array($data['topics'] ?? null) ? $data['topics'] : []) as $id) if (ctype_digit((string)$id)) $ids[(string)$id] = true;
+            $index = [];
+            foreach (array_keys($ids) as $id) {
+                $rows = forum_module_search_topic($section, (string)$id, $data);
+                if ($rows) { $index[(string)$id] = $rows; $total += count($rows); }
+            }
+            admin_write_record(SITE_ROOT . '/data/.forum-search-' . $section . '.php', $index, 33554432);
+        }
+    } finally { fclose($lock); }
+    return $total;
+}
+
+function forum_module_search_lower(string $text): string
+{
+    return function_exists('mb_strtolower') ? mb_strtolower($text, 'UTF-8') : strtolower(strtr($text, array_combine(
+        preg_split('//u', 'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ', -1, PREG_SPLIT_NO_EMPTY),
+        preg_split('//u', 'абвгдеёжзийклмнопрстуфхцчшщъыьэюя', -1, PREG_SPLIT_NO_EMPTY))));
+}
+
+function forum_module_search_results(string $query, array $sections, bool $ru): string
+{
+    if (strlen($query) > 160 || preg_match('//u', $query) !== 1 || preg_match_all('/./u', $query) < 2)
+        return '<p>' . ($ru ? 'Введите минимум два символа.' : 'Enter at least two characters.') . '</p>';
+    $needle = forum_module_search_lower($query); $results = []; $indexed = false;
+    foreach ($sections as $section => $definition) {
+        $file = SITE_ROOT . '/data/.forum-search-' . $section . '.php';
+        if (!is_file($file)) continue;
+        $indexed = true;
+        try { $index = site_read_record($file, 33554432); } catch (Throwable $error) { continue; }
+        foreach ($index as $topic => $rows) {
+            if (!ctype_digit((string)$topic) || !is_array($rows)) continue;
+            foreach ($rows as $row) {
+                if (!is_array($row)) continue;
+                $haystack = forum_module_search_lower((string)($row['title'] ?? '') . ' ' . (string)($row['text'] ?? '') . ' ' . (string)($row['author'] ?? ''));
+                if (strpos($haystack, $needle) === false) continue;
+                $results[] = ['section'=>(string)$section, 'section_title'=>(string)$definition['title'], 'topic'=>(string)$topic] + $row;
+                if (count($results) >= 1000) break 3;
+            }
+        }
+    }
+    if (!$indexed) return '<p>' . ($ru ? 'Индекс форума ещё не создан. Администратор может создать его в настройках форума.' : 'The forum search index has not been created yet.') . '</p>';
+    if (!$results) return '<p>' . ($ru ? 'Ничего не найдено.' : 'No results found.') . '</p>';
+    $perPage = 20; $page = min(max(1, (int)($_GET['forum_page'] ?? 1)), (int)ceil(count($results) / $perPage));
+    $out = '<p>' . ($ru ? 'Найдено: ' : 'Results: ') . count($results) . '</p>';
+    foreach (array_slice($results, ($page - 1) * $perPage, $perPage) as $row) {
+        $topicPage = max(1, (int)ceil((int)$row['position'] / forum_module_settings()['posts_per_page']));
+        $excerpt = preg_replace('/\A(.{0,220}).*\z/us', '$1', (string)$row['text']) ?? '';
+        $out .= '<article style="padding:1rem;border:1px solid var(--line);border-radius:.7rem;background:var(--surface)"><a href="?forum_section='
+            . rawurlencode($row['section']) . '&amp;forum_topic=' . rawurlencode($row['topic']) . '&amp;forum_page=' . $topicPage . '"><strong>'
+            . site_escape((string)$row['title']) . '</strong></a><div style="color:var(--muted);font-size:.85em">' . site_escape($row['section_title'])
+            . ' · ' . site_escape((string)$row['author']) . '</div><p style="margin:.5rem 0 0">' . site_escape($excerpt) . '</p></article>';
+    }
+    return $out . forum_module_pagination(count($results), $page, 'forum_search=' . rawurlencode($query), $perPage);
 }
 
 function forum_module_topic_icon_select(string $selected, bool $ru): string
@@ -754,6 +852,9 @@ function forum_module_render(string $argument, array $context): string
     $out = (function_exists('site_forum_avatar_markup') ? '<link rel="stylesheet" href="' . site_escape(site_url($context['base'] ?? '', 'app/forum-avatar-css.php')) . '">' : '')
         . '<div class="ewc-forum" style="display:grid;gap:1rem;min-width:0;overflow-wrap:anywhere;word-break:break-word">'
         . '<script>(function(s){var root=s.parentElement;root.addEventListener("click",function(e){var open=e.target.closest("[data-forum-dialog-open]"),close=e.target.closest("[data-forum-dialog-close]");if(open){var d=document.getElementById(open.dataset.forumDialogOpen);if(d)d.showModal();}if(close){var d=close.closest("dialog");if(d)d.close();}});})(document.currentScript);</script>';
+    $search = is_string($_GET['forum_search'] ?? null) ? trim($_GET['forum_search']) : '';
+    $out .= '<form method="get" style="display:flex;gap:.5rem;flex-wrap:wrap;justify-content:flex-end"><input type="search" name="forum_search" value="' . site_escape($search) . '" maxlength="160" required placeholder="' . ($ru ? 'Поиск по форуму' : 'Search the forum') . '" aria-label="' . ($ru ? 'Поиск по форуму' : 'Search the forum') . '" style="width:min(100%,20rem)"><button type="submit">' . ($ru ? 'Найти' : 'Search') . '</button></form>';
+    if ($search !== '') return $out . forum_module_search_results($search, $sections, $ru) . '</div>';
     if ($section === '') {
         if (!$sections) return $out . '<p>' . site_escape($labels[4]) . '</p></div>';
         $assignedModerators = [];
