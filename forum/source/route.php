@@ -37,8 +37,18 @@ if ($input('moderation') !== '') {
         forum_module_moderate($section, $topic, $action, $input('post'), $input('message'), $input('revision'), $user, $action === 'edit-topic' ? $input('topic_icon') : null);
         $return = $input('return');
         if (!preg_match('~\A/[A-Za-z0-9_/-]*\z~', $return) || strpos($return, '//') !== false) $return = site_url($base);
+        $page = max(1, min(1000000, (int)$input('forum_page')));
+        $anchor = '';
+        if ($action === 'edit-post' && preg_match('/\A[lnr][0-9]+\z/', $input('post'))) {
+            $posts = forum_module_posts($section, $topic, forum_module_new_data($section));
+            $index = array_search($input('post'), array_keys($posts), true);
+            if ($index !== false) {
+                $page = (int)floor($index / max(1, forum_module_settings()['posts_per_page'])) + 1;
+                $anchor = '#forum-post-' . $input('post');
+            }
+        }
         session_write_close();
-        header('Location: ' . $return . '?forum_section=' . rawurlencode($section) . ($action === 'delete-topic' ? '' : '&forum_topic=' . rawurlencode($topic)), true, 303);
+        header('Location: ' . $return . '?forum_section=' . rawurlencode($section) . ($action === 'delete-topic' ? '' : '&forum_topic=' . rawurlencode($topic) . '&forum_page=' . $page . $anchor), true, 303);
     } catch (RuntimeException $error) {
         session_write_close(); http_response_code(403); header('Content-Type: text/plain; charset=UTF-8');
         echo site_region_settings()['public'] === 'ru' ? 'Не удалось выполнить действие. Проверьте права и обновите страницу.' : 'Could not perform this action. Check permissions and reload.';
@@ -63,4 +73,3 @@ try {
     header('Content-Type: text/plain; charset=UTF-8');
     echo site_region_settings()['public'] === 'ru' ? 'Не удалось сохранить сообщение. Проверь поля и состояние темы.' : 'Could not save the message. Check the fields and topic.';
 }
-
