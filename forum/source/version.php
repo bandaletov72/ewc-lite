@@ -1,3 +1,3 @@
 <?php
 if (!defined('SITE_ROOT')) { http_response_code(404); exit; }
-return '1.0.14';
+return '1.0.15';
