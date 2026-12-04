@@ -20,9 +20,46 @@ function forum_module_text(string $text): string
     return nl2br(site_escape(html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8')), false);
 }
 
+/** Render only the historical BBCode that can be represented safely. */
+function forum_module_bbcode(string $html): string
+{
+    $parts = preg_split('~(\[code\].*?\[/code\])~isu', $html, -1, PREG_SPLIT_DELIM_CAPTURE);
+    if (!is_array($parts)) return $html;
+    foreach ($parts as $index => $part) {
+        if (preg_match('~\A\[code\](.*?)\[/code\]\z~isu', $part, $code)) {
+            $parts[$index] = '<pre><code>' . site_escape(html_entity_decode($code[1], ENT_QUOTES | ENT_HTML5, 'UTF-8')) . '</code></pre>';
+            continue;
+        }
+        $part = preg_replace_callback('~\[img\]\s*([^\[\]<>\s]+)\s*\[/img\]~iu', static function (array $m): string {
+            $url = html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            if (preg_match('/[\x00-\x20\x7f<>"\']/', $url)) return site_escape($m[0]);
+            $parsed = parse_url($url);
+            if ($parsed === false || isset($parsed['user']) || isset($parsed['pass'])) return site_escape($m[0]);
+            $scheme = strtolower($parsed['scheme'] ?? '');
+            $host = strtolower($parsed['host'] ?? '');
+            $siteHost = strtolower(preg_replace('/:\d+$/', '', $_SERVER['HTTP_HOST'] ?? ''));
+            $sameHost = $host !== '' && preg_replace('/^www\./', '', $host) === preg_replace('/^www\./', '', $siteHost);
+            if ($sameHost && in_array($scheme, ['http', 'https'], true)) $url = ($parsed['path'] ?? '/') . (isset($parsed['query']) ? '?' . $parsed['query'] : '');
+            elseif ($host !== '' && $scheme !== 'https') return site_escape($m[0]);
+            elseif ($host === '' && ($scheme !== '' || substr($url, 0, 2) === '//')) return site_escape($m[0]);
+            if ($host === '' && substr($url, 0, 1) !== '/') $url = '/' . $url;
+            if (strpos(rawurldecode($url), '..') !== false || !preg_match('~\.(?:png|jpe?g|gif|webp)(?:\?[^#]*)?(?:\#.*)?$~i', $url)) return site_escape($m[0]);
+            return '<img src="' . site_escape($url) . '" alt="" loading="lazy" style="max-width:100%;height:auto">';
+        }, $part) ?? $part;
+        foreach (['b' => 'strong', 'i' => 'em', 'u' => 'u'] as $old => $tag) {
+            $part = preg_replace('~\[' . $old . '\](.*?)\[/' . $old . '\]~isu', '<' . $tag . '>$1</' . $tag . '>', $part) ?? $part;
+        }
+        $parts[$index] = preg_replace_callback('~\[quote(?:=([^\]\r\n]{0,160}))?\](.*?)\[/quote\]~isu', static function (array $match): string {
+            $author = trim($match[1] ?? '');
+            return '<blockquote>' . ($author !== '' ? '<strong>' . $author . '</strong><br>' : '') . $match[2] . '</blockquote>';
+        }, $part) ?? $part;
+    }
+    return implode('', $parts);
+}
+
 function forum_module_message(string $text): string
 {
-    if (!class_exists('DOMDocument')) return forum_module_text($text);
+    if (!class_exists('DOMDocument')) return forum_module_bbcode(forum_module_text($text));
     $dom = new DOMDocument();
     $previous = libxml_use_internal_errors(true);
     try {
@@ -54,12 +91,7 @@ function forum_module_message(string $text): string
         };
         $result = '';
         foreach ($container->childNodes as $child) $result .= $render($child);
-        // Legacy forum posts use BBCode quotes alongside HTML. The content has
-        // already passed the HTML allowlist; leave escaped author names intact.
-        return preg_replace_callback('~\[quote(?:=([^\]\r\n]{0,160}))?\](.*?)\[/quote\]~isu', static function (array $match): string {
-            $author = trim($match[1] ?? '');
-            return '<blockquote>' . ($author !== '' ? '<strong>' . $author . '</strong><br>' : '') . $match[2] . '</blockquote>';
-        }, $result) ?? $result;
+        return forum_module_bbcode($result);
     } finally {
         libxml_clear_errors();
         libxml_use_internal_errors($previous);

@@ -32,6 +32,69 @@ function forum_import_is_text(string $name, string $bytes): bool
     ], true);
 }
 
+/** Restore referenced pictures without changing the backup or existing files. */
+function forum_import_restore_images(string $backupRoot, string $siteHost): array
+{
+    $backupRoot = realpath($backupRoot);
+    $siteRoot = realpath(SITE_ROOT);
+    $forumRoot = realpath(SITE_ROOT . '/data/.legacy-forum/data');
+    if ($backupRoot === false || $siteRoot === false || $forumRoot === false || !is_dir($backupRoot)
+        || is_link(SITE_ROOT . '/data/.legacy-forum')) throw new RuntimeException('Forum or backup not found.');
+    $descriptor = $forumRoot . '/forums.txt.data';
+    if (is_link($descriptor) || !is_file($descriptor) || filesize($descriptor) > 16777216) throw new RuntimeException('Forum sections not found.');
+    $publicSections = [];
+    foreach (preg_split('/\r\n|\r|\n/', (string)file_get_contents($descriptor)) as $line) {
+        $fields = explode('|', $line);
+        if (count($fields) >= 11 && ctype_digit($fields[1]) && trim($fields[10]) === '0') $publicSections[$fields[1]] = true;
+    }
+    $paths = [];
+    $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($forumRoot, FilesystemIterator::SKIP_DOTS));
+    $siteHost = preg_replace('/^www\./', '', strtolower(preg_replace('/:\d+$/', '', $siteHost)));
+    foreach ($iterator as $file) {
+        if (!$file->isFile() || $file->isLink() || $file->getSize() > 16777216 || !preg_match('/\Atopic[0-9]+\.txt\.data\z/', $file->getFilename())
+            || !isset($publicSections[basename(dirname($file->getPathname()))])) continue;
+        $text = file_get_contents($file->getPathname());
+        if (!is_string($text)) throw new RuntimeException('Cannot read a forum topic.');
+        preg_match_all('~\[img\]\s*([^\[\]<>\s]+)\s*\[/img\]|<img\s[^>]*?src\s*=\s*["\']([^"\']+)["\']~iu', $text, $matches, PREG_SET_ORDER);
+        foreach ($matches as $match) {
+            $url = html_entity_decode($match[1] !== '' ? $match[1] : $match[2], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            $parsed = parse_url($url);
+            if ($parsed === false || isset($parsed['user']) || isset($parsed['pass'])) continue;
+            $host = preg_replace('/^www\./', '', strtolower($parsed['host'] ?? ''));
+            if ($host !== '' && ($siteHost === '' || $host !== $siteHost)) continue;
+            if (isset($parsed['scheme']) && !in_array(strtolower($parsed['scheme']), ['http', 'https'], true)) continue;
+            $path = ltrim(rawurldecode($parsed['path'] ?? ''), '/');
+            if (strpos($path, '..') !== false || !preg_match('~\A(?:uploads|uploads2016|gallery|images|i/forum)/[a-zA-Z0-9_./-]+\.(?:png|jpe?g|gif|webp)\z~i', $path)) continue;
+            $paths[$path] = true;
+            if (count($paths) > 10000) throw new RuntimeException('Too many referenced images.');
+        }
+    }
+    $result = ['restored' => 0, 'existing' => 0, 'missing' => 0];
+    foreach (array_keys($paths) as $path) {
+        $existing = $siteRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $path);
+        if (file_exists($existing) || is_link($existing)) { $result['existing']++; continue; }
+        $source = realpath($backupRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $path));
+        if ($source === false || strpos($source, $backupRoot . DIRECTORY_SEPARATOR) !== 0 || !is_file($source)
+            || filesize($source) > 33554432 || !function_exists('getimagesize') || @getimagesize($source) === false) { $result['missing']++; continue; }
+        $parts = explode('/', $path); $name = array_pop($parts); $directory = $siteRoot;
+        foreach ($parts as $part) {
+            $directory .= DIRECTORY_SEPARATOR . $part;
+            if (is_link($directory) || (file_exists($directory) && !is_dir($directory))) throw new RuntimeException('Unsafe image destination.');
+            if (!is_dir($directory) && !mkdir($directory, 0755) && !is_dir($directory)) throw new RuntimeException('Cannot create image directory.');
+            $real = realpath($directory);
+            if ($real === false || strpos($real, $siteRoot . DIRECTORY_SEPARATOR) !== 0) throw new RuntimeException('Unsafe image destination.');
+        }
+        $destination = $directory . DIRECTORY_SEPARATOR . $name;
+        if (file_exists($destination) || is_link($destination)) { $result['existing']++; continue; }
+        $input = fopen($source, 'rb'); $output = @fopen($destination, 'xb');
+        if (!$input || !$output) { if (is_resource($input)) fclose($input); throw new RuntimeException('Cannot restore image.'); }
+        try { if (stream_copy_to_stream($input, $output) !== filesize($source)) throw new RuntimeException('Cannot restore complete image.'); }
+        catch (Throwable $error) { fclose($input); fclose($output); @unlink($destination); throw $error; }
+        fclose($input); fclose($output); $result['restored']++;
+    }
+    return $result;
+}
+
 function forum_import_remove_stage(string $dir): void
 {
     if (!is_dir($dir) || is_link($dir)) return;
