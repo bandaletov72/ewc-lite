@@ -186,8 +186,10 @@ function forum_module_sections(bool $admin = false): array
         if ($private && !$admin) continue;
         $allowTopics = trim($fields[8]) === '1';
         if (isset($settings[$fields[1]]) && is_bool($settings[$fields[1]])) $allowTopics = $settings[$fields[1]];
-        $sections[$fields[1]] = ['title' => $fields[2], 'description' => $fields[3], 'create' => !$private && $allowTopics, 'private'=>$private,
-            'icon' => trim($fields[9]), 'moderators'=>array_filter(array_map('trim', explode(',', $fields[4])))];
+        $moderators = array_values(array_filter(array_map('trim', explode(',', $fields[4])), 'strlen'));
+        if (is_array($settings['_moderators'][$fields[1]] ?? null)) $moderators = $settings['_moderators'][$fields[1]];
+        $sections[$fields[1]] = ['title' => $fields[2], 'description' => $fields[3], 'create' => $allowTopics, 'private'=>$private,
+            'icon' => trim($fields[9]), 'moderators'=>$moderators];
     }
     if (!$sections && !is_file(SITE_ROOT . '/data/.legacy-forum/data/forums.txt.data')) {
         $sections['1'] = ['title' => 'Forum', 'description' => '', 'create' => true];
@@ -199,6 +201,94 @@ function forum_module_new_data(string $section): array
 {
     if (!preg_match('/\A[0-9]{1,10}\z/', $section)) return [];
     return site_read_record(SITE_ROOT . '/data/.forum-section-' . $section . '.php', 8388608);
+}
+
+/** Trust only the authenticated account and server-side section configuration. */
+function forum_module_is_admin(array $user): bool
+{
+    if (empty($user['enabled'])) return false;
+    if (!empty($user['forum_admin'])) return true;
+    $roles = explode(',', (string)($user['roles'] ?? ''));
+    return in_array('forum-admin', $roles, true) || in_array('system-admin', $roles, true)
+        || strtoupper((string)($user['legacy_status'] ?? '')) === 'ADMIN';
+}
+
+function forum_module_can_moderate(array $user, array $section): bool
+{
+    if (forum_module_is_admin($user)) return true;
+    if (empty($user['enabled'])) return false;
+    $login = trim((string)($user['legacy_login'] ?? ''));
+    if ($login === '') return false;
+    foreach (($section['moderators'] ?? []) as $moderator) {
+        if (is_string($moderator) && strcasecmp(trim($moderator), $login) === 0) return true;
+    }
+    return false;
+}
+
+function forum_module_can_moderate_section(array $user, string $id, array $section): bool
+{
+    if (forum_module_can_moderate($user, $section)) return true;
+    return !empty($user['enabled']) && in_array('forum-moderator', explode(',', (string)($user['roles'] ?? '')), true)
+        && in_array($id, is_array($user['forum_sections'] ?? null) ? $user['forum_sections'] : [], true);
+}
+
+function forum_module_moderation(array $data, string $topic): array
+{
+    $value = $data['moderation'][$topic] ?? [];
+    return is_array($value) ? $value : [];
+}
+
+function forum_module_posts(string $section, string $topic, array $data): array
+{
+    $record = forum_module_read('data/' . $section . '/topic' . $topic . '.txt');
+    $lines = $record === '' ? [] : preg_split('/\r\n|\r|\n/', rtrim($record, "\r\n"));
+    if ($lines) array_shift($lines);
+    $posts = [];
+    for ($i = 0; $i + 2 < count($lines); $i += 3) {
+        $author = explode('|', $lines[$i + 1]);
+        $posts['l' . intdiv($i, 3)] = ['author'=>($author[2] ?? '') !== '' ? $author[2] : ($author[0] ?? ''), 'login'=>trim((string)($author[2] ?? '')),
+            'rating'=>$i === 0 && $section === (string)forum_module_settings()['reviews_section'] ? max(0, min(5, (int)($author[5] ?? 0))) : 0,
+            'time'=>ctype_digit(trim($lines[$i])) ? (int)$lines[$i] : 0, 'message'=>$lines[$i + 2], 'legacy'=>true];
+    }
+    $newTopic = isset($data['topics'][$topic]) && is_array($data['topics'][$topic]);
+    $added = $newTopic ? ($data['topics'][$topic]['posts'] ?? []) : ($data['replies'][$topic] ?? []);
+    foreach (is_array($added) ? $added : [] as $key => $post) if (is_array($post) && ctype_digit((string)$key)) $posts[($newTopic ? 'n' : 'r') . $key] = $post;
+    $changes = forum_module_moderation($data, $topic)['posts'] ?? [];
+    foreach ($posts as $key => &$post) {
+        $edit = is_array($changes[$key] ?? null) ? $changes[$key] : [];
+        if (!empty($edit['deleted'])) { unset($posts[$key]); continue; }
+        if (is_string($edit['message'] ?? null)) { $post['message'] = $edit['message']; $post['legacy'] = false; }
+        $post['key'] = $key;
+    }
+    unset($post);
+    return $posts;
+}
+
+function forum_module_moderate(string $section, string $topic, string $action, string $postKey, string $message, string $revision, array $user): void
+{
+    if (!preg_match('/\A[0-9]{1,10}\z/', $section) || !preg_match('/\A[0-9]{1,10}\z/', $topic)) throw new RuntimeException('Invalid topic.');
+    $sections = forum_module_sections(true);
+    if (!isset($sections[$section]) || !forum_module_can_moderate_section($user, $section, $sections[$section])) throw new RuntimeException('Forbidden.');
+    $lock = admin_lock();
+    try {
+        $data = forum_module_new_data($section);
+        $state = forum_module_moderation($data, $topic);
+        $record = forum_module_read('data/' . $section . '/topic' . $topic . '.txt');
+        if (($record === '' && !isset($data['topics'][$topic])) || !empty($state['deleted'])) throw new RuntimeException('Topic not found.');
+        if ($action === 'close' || $action === 'reopen') $state['closed'] = $action === 'close';
+        elseif ($action === 'delete-topic') $state['deleted'] = true;
+        elseif ($action === 'edit-post' || $action === 'delete-post') {
+            if (!preg_match('/\A[lnr][0-9]{1,10}\z/', $postKey)) throw new RuntimeException('Invalid post.');
+            $posts = forum_module_posts($section, $topic, $data);
+            if (!isset($posts[$postKey]) || !hash_equals(hash('sha256', (string)$posts[$postKey]['message']), $revision)) throw new RuntimeException('Post was changed.');
+            if ($action === 'edit-post') {
+                if (trim($message) === '' || strlen($message) > 30000 || preg_match('//u', $message) !== 1 || preg_match('/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/', $message)) throw new RuntimeException('Invalid message.');
+                $state['posts'][$postKey]['message'] = trim($message);
+            } else $state['posts'][$postKey]['deleted'] = true;
+        } else throw new RuntimeException('Invalid action.');
+        $data['moderation'][$topic] = $state;
+        admin_write_record(SITE_ROOT . '/data/.forum-section-' . $section . '.php', $data, 8388608);
+    } finally { fclose($lock); }
 }
 
 function forum_module_settings(): array
@@ -217,6 +307,8 @@ function forum_module_settings(): array
 
 function forum_module_is_closed(string $section, string $topic): bool
 {
+    $state = forum_module_moderation(forum_module_new_data($section), $topic);
+    if (isset($state['closed']) && is_bool($state['closed'])) return $state['closed'];
     $closed = preg_split('/\s+/', trim(forum_module_read('data/' . $section . '/closed.txt')));
     return in_array($topic, $closed, true) || in_array('topic' . $topic, $closed, true)
         || in_array($section . '/topic' . $topic, $closed, true);
@@ -224,12 +316,8 @@ function forum_module_is_closed(string $section, string $topic): bool
 
 function forum_module_last_page(string $section, string $topic): int
 {
-    $record = forum_module_read('data/' . $section . '/topic' . $topic . '.txt');
-    $lines = $record === '' ? [] : preg_split('/\r\n|\r|\n/', rtrim($record, "\r\n"));
-    $legacy = $record === '' ? 0 : intdiv(max(0, count($lines) - 1), 3);
     $data = forum_module_new_data($section);
-    $added = $data['topics'][$topic]['posts'] ?? $data['replies'][$topic] ?? [];
-    return max(1, (int)ceil(($legacy + (is_array($added) ? count($added) : 0)) / forum_module_settings()['posts_per_page']));
+    return max(1, (int)ceil(count(forum_module_posts($section, $topic, $data)) / forum_module_settings()['posts_per_page']));
 }
 
 function forum_module_post(string $section, string $topic, string $title, string $message, array $user): string
@@ -242,17 +330,18 @@ function forum_module_post(string $section, string $topic, string $title, string
     }
     $lock = admin_lock();
     try {
-        $sections = forum_module_sections();
-        if (!isset($sections[$section])) throw new RuntimeException('Forum section not found.');
+        $sections = forum_module_sections(true);
+        if (!isset($sections[$section]) || (!empty($sections[$section]['private']) && !forum_module_can_moderate_section($user, $section, $sections[$section]))) throw new RuntimeException('Forum section not found.');
         $data = forum_module_new_data($section);
         $data['topics'] = is_array($data['topics'] ?? null) ? $data['topics'] : [];
         $data['replies'] = is_array($data['replies'] ?? null) ? $data['replies'] : [];
+        if ($topic !== '' && !empty(forum_module_moderation($data, $topic)['deleted'])) throw new RuntimeException('Forum topic not found.');
         $legacyLines = preg_split('/\r\n|\r|\n/', rtrim(forum_module_read('data/' . $section . '/topics.txt'), "\r\n"));
         $legacy = [];
         for ($i = 3; $i < count($legacyLines); $i += 5) if (ctype_digit(trim($legacyLines[$i]))) $legacy[trim($legacyLines[$i])] = true;
         $post = ['author' => (string)($user['name'] ?? ''), 'time' => time(), 'message' => trim($message), 'admin'=>!empty($user['forum_admin'])];
         if ($topic === '') {
-            if ((!$sections[$section]['create'] && empty($user['forum_admin'])) || trim($title) === '' || count($data['topics']) >= 2000) throw new RuntimeException('Cannot create a topic.');
+            if ((!$sections[$section]['create'] && !forum_module_is_admin($user)) || trim($title) === '' || count($data['topics']) >= 2000) throw new RuntimeException('Cannot create a topic.');
             do { $topic = (string)random_int(1000000000, 1999999999); }
             while (isset($legacy[$topic]) || isset($data['topics'][$topic]));
             $data['topics'][$topic] = ['title' => trim($title), 'posts' => [$post]];
@@ -338,6 +427,20 @@ function forum_module_login_prompt(string $base, bool $ru): string
         . ($ru ? 'Войдите, чтобы написать на форуме' : 'Sign in to post on the forum') . '</a></p>';
 }
 
+function forum_module_moderation_form(string $section, string $topic, string $base, string $token, string $action, string $label, array $post = []): string
+{
+    $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
+    if (!is_string($path) || !preg_match('~\A/[A-Za-z0-9_/-]*\z~', $path) || strpos($path, '//') !== false) $path = '/';
+    $html = '<form method="post" action="' . site_escape(site_url($base, 'app/forum-route.php')) . '" style="display:inline-flex;gap:.4rem;flex-wrap:wrap;align-items:center">';
+    foreach (['csrf'=>$token, 'section'=>$section, 'topic'=>$topic, 'moderation'=>$action, 'return'=>$path] as $key=>$value) $html .= '<input type="hidden" name="' . $key . '" value="' . site_escape($value) . '">';
+    if ($post) {
+        $html .= '<input type="hidden" name="post" value="' . site_escape((string)$post['key']) . '"><input type="hidden" name="revision" value="' . hash('sha256', (string)$post['message']) . '">';
+        if ($action === 'edit-post') $html .= '<textarea name="message" required maxlength="30000" rows="6" style="width:100%">' . site_escape((string)$post['message']) . '</textarea>';
+    }
+    if (strpos($action, 'delete-') === 0) $html .= '<label><input type="checkbox" name="confirm" value="1" required> ' . (site_region_settings()['public'] === 'ru' ? 'Подтверждаю' : 'Confirm') . '</label>';
+    return $html . '<button type="submit">' . site_escape($label) . '</button></form>';
+}
+
 function forum_module_stars(int $rating): string
 {
     $rating = max(0, min(5, $rating));
@@ -347,6 +450,12 @@ function forum_module_stars(int $rating): string
 
 function forum_module_last_post(string $section, string $topic, array $added): array
 {
+    $data = forum_module_new_data($section);
+    if (!empty(forum_module_moderation($data, $topic)['posts'])) {
+        $posts = forum_module_posts($section, $topic, $data);
+        $last = $posts ? end($posts) : [];
+        return is_array($last) ? ['author'=>(string)($last['author'] ?? ''), 'time'=>(int)($last['time'] ?? 0)] : [];
+    }
     if ($added) {
         $last = end($added);
         if (is_array($last)) return ['author'=>(string)($last['author'] ?? ''), 'time'=>(int)($last['time'] ?? 0)];
@@ -366,17 +475,20 @@ function forum_module_section_summary(string $section): array
     $data = forum_module_new_data($section); $topics = 0; $posts = 0; $lastTime = 0; $last = []; $lastId = ''; $lastAdded = [];
     for ($i = 0; $i + 4 < count($lines); $i += 5) {
         $id = trim($lines[$i + 3]); if (!ctype_digit($id)) continue;
+        $moderation = forum_module_moderation($data, $id);
+        if (!empty($moderation['deleted'])) continue;
         $added = $data['replies'][$id] ?? []; $added = is_array($added) ? $added : [];
-        $topics++; $posts += max(0, (int)$lines[$i + 4]) + 1 + count($added);
+        $topics++; $posts += !empty($moderation['posts']) ? count(forum_module_posts($section, $id, $data)) : max(0, (int)$lines[$i + 4]) + 1 + count($added);
         $time = ctype_digit(trim($lines[$i])) ? (int)$lines[$i] : 0;
         if ($added) { $candidate = end($added); if (is_array($candidate)) $time = max($time, (int)($candidate['time'] ?? 0)); }
         if ($time >= $lastTime) { $lastTime = $time; $lastId = $id; $lastAdded = $added; }
     }
     if ($lastId !== '') $last = forum_module_last_post($section, $lastId, $lastAdded);
     foreach ((is_array($data['topics'] ?? null) ? $data['topics'] : []) as $id => $topic) {
-        if (!ctype_digit((string)$id) || !is_array($topic)) continue;
+        if (!ctype_digit((string)$id) || !is_array($topic) || !empty(forum_module_moderation($data, (string)$id)['deleted'])) continue;
         $added = is_array($topic['posts'] ?? null) ? $topic['posts'] : [];
-        $topics++; $posts += count($added); $candidate = $added ? end($added) : [];
+        $visible = forum_module_posts($section, (string)$id, $data);
+        $topics++; $posts += count($visible); $candidate = $visible ? end($visible) : [];
         if (is_array($candidate) && (int)($candidate['time'] ?? 0) >= $lastTime) { $last = $candidate; $lastTime = (int)($candidate['time'] ?? 0); }
     }
     return ['topics'=>$topics, 'posts'=>$posts, 'last'=>$last];
@@ -393,6 +505,8 @@ function forum_module_author_status(string $login, array $section): string
             foreach (site_accounts() as $account) {
                 $name = strtolower((string)($account['legacy_login'] ?? ''));
                 $status = strtoupper((string)($account['legacy_status'] ?? ''));
+                if (empty($account['enabled'])) continue;
+                if (in_array('forum-admin', explode(',', (string)($account['roles'] ?? '')), true)) $status = 'ADMIN';
                 if ($name !== '' && in_array($status, ['ADMIN', 'MODER'], true)) $statuses[$name] = $status;
             }
             require_once SITE_ROOT . '/admin/access.php';
@@ -401,7 +515,7 @@ function forum_module_author_status(string $login, array $section): string
         } catch (Throwable $error) { /* Forum remains readable if accounts are unavailable. */ }
     }
     $status = $statuses[strtolower($login)] ?? '';
-    if ($status === '' && in_array($login, $section['moderators'] ?? [], true)) $status = 'MODER';
+    if ($status === '') foreach (($section['moderators'] ?? []) as $moderator) if (strcasecmp($login, (string)$moderator) === 0) { $status = 'MODER'; break; }
     if ($status === '') return '';
     $ru = site_region_settings()['public'] === 'ru';
     return $status === 'ADMIN' ? ($ru ? 'Администратор' : 'Administrator') : ($ru ? 'Модератор' : 'Moderator');
@@ -444,7 +558,11 @@ function forum_module_render(string $argument, array $context): string
     $ru = site_region_settings()['public'] === 'ru';
     $labels = $ru ? ['Форум', 'Разделы', 'Темы', 'Сообщения', 'Форум пока пуст.', 'Раздел не найден.', 'Тема не найдена.']
                   : ['Forum', 'Sections', 'Topics', 'Posts', 'The forum is empty.', 'Section not found.', 'Topic not found.'];
-    $sections = forum_module_sections((bool)site_editor_session($context['base'] ?? ''));
+    $session = forum_module_public_user($context['base'] ?? '');
+    $sections = forum_module_sections(true);
+    foreach ($sections as $sectionId => $sectionData) {
+        if (!empty($sectionData['private']) && (!$session || !forum_module_can_moderate_section($session['user'], (string)$sectionId, $sectionData))) unset($sections[$sectionId]);
+    }
     $section = isset($_GET['forum_section']) && is_string($_GET['forum_section']) && ctype_digit($_GET['forum_section']) ? $_GET['forum_section'] : '';
     $topic = isset($_GET['forum_topic']) && is_string($_GET['forum_topic']) && ctype_digit($_GET['forum_topic']) ? $_GET['forum_topic'] : '';
     $out = '<div class="ewc-forum" style="display:grid;gap:1rem;min-width:0;overflow-wrap:anywhere;word-break:break-word">';
@@ -466,25 +584,27 @@ function forum_module_render(string $argument, array $context): string
     if (!isset($sections[$section])) return $out . '<p>' . site_escape($labels[5]) . '</p></div>';
     $newData = forum_module_new_data($section);
     $settings = forum_module_settings();
+    $canModerate = $session && forum_module_can_moderate_section($session['user'], $section, $sections[$section]);
     $out .= '<nav aria-label="' . site_escape($labels[0]) . '"><a href="?">' . site_escape($labels[1]) . '</a> / '
         . ($topic !== '' ? '<a href="?forum_section=' . rawurlencode($section) . '">' . site_escape($sections[$section]['title']) . '</a>' : site_escape($sections[$section]['title'])) . '</nav>';
     $lines = preg_split('/\r\n|\r|\n/', rtrim(forum_module_read('data/' . $section . '/topics.txt'), "\r\n"));
     if ($topic === '') {
-        $session = forum_module_public_user($context['base'] ?? '');
-        $canCreate = empty($sections[$section]['private']) && ($sections[$section]['create'] || !empty($session['user']['forum_admin']));
+        $canCreate = $sections[$section]['create'] || ($session && forum_module_is_admin($session['user']));
         if ($canCreate && $session) $out .= '<div><a class="button button-primary" style="color:var(--on-accent)" href="#forum-new-topic">' . ($ru ? 'Новая тема' : 'New topic') . '</a></div>';
         $topics = [];
         $newTopics = is_array($newData['topics'] ?? null) ? array_reverse($newData['topics'], true) : [];
         foreach ($newTopics as $id => $item) {
-            if (!ctype_digit((string)$id) || !is_array($item)) continue;
-            $topics[] = ['id'=>(string)$id, 'title'=>(string)($item['title'] ?? ''), 'count'=>count($item['posts'] ?? [])];
+            if (!ctype_digit((string)$id) || !is_array($item) || !empty(forum_module_moderation($newData, (string)$id)['deleted'])) continue;
+            $topics[] = ['id'=>(string)$id, 'title'=>(string)($item['title'] ?? ''), 'count'=>count(forum_module_posts($section, (string)$id, $newData))];
         }
         for ($i = count($lines) - 5; $i >= 0; $i -= 5) {
             if (!isset($lines[$i + 3]) || !ctype_digit(trim($lines[$i + 3]))) continue;
             $id = trim($lines[$i + 3]);
+            if (!empty(forum_module_moderation($newData, $id)['deleted'])) continue;
             $added = $newData['replies'][$id] ?? [];
             $meta = explode('^', $lines[$i + 1] ?? '');
-            $topics[] = ['id'=>$id, 'title'=>$lines[$i + 2], 'count'=>max(0, (int)($lines[$i + 4] ?? 0)) + 1 + (is_array($added) ? count($added) : 0),
+            $count = !empty(forum_module_moderation($newData, $id)['posts']) ? count(forum_module_posts($section, $id, $newData)) : max(0, (int)($lines[$i + 4] ?? 0)) + 1 + (is_array($added) ? count($added) : 0);
+            $topics[] = ['id'=>$id, 'title'=>$lines[$i + 2], 'count'=>$count,
                 'rating'=>$section === (string)$settings['reviews_section'] ? max(0, min(5, (int)($meta[2] ?? 0))) : 0];
         }
         $total = count($topics);
@@ -509,19 +629,17 @@ function forum_module_render(string $argument, array $context): string
         if (trim($lines[$i]) === $topic) { $listed = true; break; }
     }
     $newTopic = $newData['topics'][$topic] ?? null;
-    if (!$listed && !is_array($newTopic)) return $out . '<p>' . site_escape($labels[6]) . '</p></div>';
+    if ((!$listed && !is_array($newTopic)) || !empty(forum_module_moderation($newData, $topic)['deleted'])) return $out . '<p>' . site_escape($labels[6]) . '</p></div>';
     $record = forum_module_read('data/' . $section . '/topic' . $topic . '.txt');
     if ($record === '' && !$newTopic) return $out . '<p>' . site_escape($labels[6]) . '</p></div>';
     $lines = $record === '' ? [] : preg_split('/\r\n|\r|\n/', rtrim($record, "\r\n"));
     $out .= '<h2 style="margin:.25rem 0">' . ($newTopic ? site_escape($newTopic['title'] ?? '') : forum_module_text(array_shift($lines) ?? '')) . '</h2>';
-    $posts = [];
-    for ($i = 0; $i + 2 < count($lines); $i += 3) {
-        $author = explode('|', $lines[$i + 1]);
-        $posts[] = ['author'=>($author[2] ?? '') !== '' ? $author[2] : ($author[0] ?? ''), 'login'=>trim((string)($author[2] ?? '')), 'rating'=>$i === 0 && $section === (string)$settings['reviews_section'] ? max(0, min(5, (int)($author[5] ?? 0))) : 0,
-            'time'=>ctype_digit(trim($lines[$i])) ? (int)$lines[$i] : 0, 'message'=>$lines[$i + 2], 'legacy'=>true];
+    if ($canModerate) {
+        $closed = forum_module_is_closed($section, $topic);
+        $out .= '<div style="display:flex;gap:.6rem;flex-wrap:wrap">' . forum_module_moderation_form($section, $topic, $context['base'] ?? '', $session['token'], $closed ? 'reopen' : 'close', $closed ? ($ru ? 'Открыть тему' : 'Reopen topic') : ($ru ? 'Закрыть тему' : 'Close topic'))
+            . forum_module_moderation_form($section, $topic, $context['base'] ?? '', $session['token'], 'delete-topic', $ru ? 'Удалить тему' : 'Delete topic') . '</div>';
     }
-    $addedPosts = $newTopic['posts'] ?? $newData['replies'][$topic] ?? [];
-    foreach (is_array($addedPosts) ? $addedPosts : [] as $post) if (is_array($post)) $posts[] = $post;
+    $posts = array_values(forum_module_posts($section, $topic, $newData));
     $total = count($posts);
     $perPage = $settings['posts_per_page'];
     $page = min(max(1, (int)($_GET['forum_page'] ?? 1)), max(1, (int)ceil($total / $perPage)));
@@ -534,10 +652,12 @@ function forum_module_render(string $argument, array $context): string
             . site_escape($name) . '</strong>' . ($status !== '' ? ' <span style="color:var(--accent);font-size:.85em">' . site_escape($status) . '</span>' : '') . ' <time style="color:var(--muted)">'
             . site_escape(date('d.m.Y H:i', (int)($post['time'] ?? 0))) . '</time></p>' . (!empty($post['rating']) ? forum_module_stars((int)$post['rating']) : '') . '<div>'
             . (!empty($post['legacy']) ? forum_module_message((string)($post['message'] ?? ''), $context['base'] ?? '') : forum_module_bbcode(nl2br(site_escape((string)($post['message'] ?? '')), false), $context['base'] ?? '')) . '</div>'
-            . ($login !== '' ? forum_module_signature($login, $context['base'] ?? '') : '') . '</article>';
+            . ($login !== '' ? forum_module_signature($login, $context['base'] ?? '') : '');
+        if ($canModerate) $out .= '<details><summary>' . ($ru ? 'Изменить сообщение' : 'Edit post') . '</summary>' . forum_module_moderation_form($section, $topic, $context['base'] ?? '', $session['token'], 'edit-post', $ru ? 'Сохранить' : 'Save', $post) . '</details>'
+            . forum_module_moderation_form($section, $topic, $context['base'] ?? '', $session['token'], 'delete-post', $ru ? 'Удалить сообщение' : 'Delete post', $post);
+        $out .= '</article>';
     }
     $out .= forum_module_pagination($total, $page, 'forum_section=' . rawurlencode($section) . '&amp;forum_topic=' . rawurlencode($topic), $perPage);
-    $session = forum_module_public_user($context['base'] ?? '');
-    if (empty($sections[$section]['private']) && !forum_module_is_closed($section, $topic)) $out .= $session ? forum_module_form($section, $topic, $context['base'] ?? '', $session['token'], $ru) : forum_module_login_prompt($context['base'] ?? '', $ru);
+    if (!forum_module_is_closed($section, $topic)) $out .= $session ? forum_module_form($section, $topic, $context['base'] ?? '', $session['token'], $ru) : forum_module_login_prompt($context['base'] ?? '', $ru);
     return $out . '</div>';
 }

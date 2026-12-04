@@ -30,6 +30,21 @@ if ($admin) {
     $token = $user ? site_account_token() : '';
 }
 if (!$user || !is_string($token) || $token === '' || !hash_equals($token, $input('csrf'))) { http_response_code(403); exit; }
+if ($input('moderation') !== '') {
+    try {
+        $section = $input('section'); $topic = $input('topic'); $action = $input('moderation');
+        if (in_array($action, ['delete-topic','delete-post'], true) && $input('confirm') !== '1') throw new RuntimeException('Confirmation required.');
+        forum_module_moderate($section, $topic, $action, $input('post'), $input('message'), $input('revision'), $user);
+        $return = $input('return');
+        if (!preg_match('~\A/[A-Za-z0-9_/-]*\z~', $return) || strpos($return, '//') !== false) $return = site_url($base);
+        session_write_close();
+        header('Location: ' . $return . '?forum_section=' . rawurlencode($section) . ($action === 'delete-topic' ? '' : '&forum_topic=' . rawurlencode($topic)), true, 303);
+    } catch (RuntimeException $error) {
+        session_write_close(); http_response_code(403); header('Content-Type: text/plain; charset=UTF-8');
+        echo site_region_settings()['public'] === 'ru' ? 'Не удалось выполнить действие. Проверьте права и обновите страницу.' : 'Could not perform this action. Check permissions and reload.';
+    }
+    exit;
+}
 if (($_SESSION['forumLastPost'] ?? 0) > time() - 5) { http_response_code(429); exit; }
 try {
     $section = $input('section');
