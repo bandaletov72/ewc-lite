@@ -180,6 +180,7 @@ function forum_module_bbcode(string $html, string $base = ''): string
     $autoLabel = site_region_settings()['public'] === 'ru' ? 'Авто' : 'Auto';
     $result = str_replace('<pre>', '<div style="margin:1rem 0;min-width:0;max-width:100%"><div style="display:flex;align-items:center;gap:.5rem;padding:.4rem .8rem;border:1px solid var(--line);border-bottom:0;border-radius:.6rem .6rem 0 0;background:var(--surface);color:var(--ink);font-size:.8rem;font-weight:700"><span style="white-space:nowrap;margin-inline-end:auto">&lt;/&gt; ' . $codeLabel . '</span><select data-forum-code-mode aria-label="' . $syntaxLabel . '" hidden style="box-sizing:border-box;width:8.5rem;max-width:45%;height:2.25rem;min-height:0;margin:0;padding:.25rem 1.8rem .25rem .6rem"><option value="auto">' . $autoLabel . '</option><option value="html">HTML</option><option value="css">CSS</option><option value="javascript">JavaScript</option><option value="php">PHP</option><option value="apache">Apache</option><option value="raw">RAW</option></select></div><pre data-forum-code style="margin:0;padding:1rem;border:1px solid var(--line);border-radius:0 0 .6rem .6rem;background:var(--surface);white-space:pre;overflow:auto;max-width:100%;box-sizing:border-box">', $result);
     $result = str_replace('</pre>', '</pre></div>', $result);
+    $result = str_replace('<option value="html">HTML</option>', '<option value="c">C / C++</option><option value="html">HTML</option>', $result);
     $copyLabel = site_region_settings()['public'] === 'ru' ? 'Копировать код' : 'Copy code';
     $copiedLabel = site_region_settings()['public'] === 'ru' ? 'Скопировано' : 'Copied';
     $result = str_replace('</select></div><pre data-forum-code', '</select><button type="button" data-forum-code-copy data-copied-label="' . $copiedLabel . '" title="' . $copyLabel . '" aria-label="' . $copyLabel . '" hidden style="box-sizing:border-box;width:2.25rem;height:2.25rem;min-height:0;margin:0;padding:0;line-height:1;flex:none"><svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button></div><pre data-forum-code', $result);
@@ -371,8 +372,18 @@ function forum_module_code_assets(string $base): string
     $script = <<<'JS'
 (function(script, source) {
   var root = script.parentElement;
+  var palette = document.createElement('style');
+  palette.textContent = '[data-theme="light"] .ewc-forum [data-forum-code] .cm-keyword,[data-theme="light"] .ewc-forum [data-forum-code] .cm-meta{color:#a23392}[data-theme="light"] .ewc-forum [data-forum-code] .cm-string{color:#16834b}[data-theme="light"] .ewc-forum [data-forum-code] .cm-number{color:#295fb7}[data-theme="light"] .ewc-forum [data-forum-code] .cm-def,[data-theme="light"] .ewc-forum [data-forum-code] .cm-builtin{color:#ad5222}[data-theme="dark"] .ewc-forum [data-forum-code] .cm-keyword,[data-theme="dark"] .ewc-forum [data-forum-code] .cm-meta{color:#f09bdc}[data-theme="dark"] .ewc-forum [data-forum-code] .cm-string{color:#9ee4a7}[data-theme="dark"] .ewc-forum [data-forum-code] .cm-number{color:#91bcff}[data-theme="dark"] .ewc-forum [data-forum-code] .cm-def,[data-theme="dark"] .ewc-forum [data-forum-code] .cm-builtin{color:#f3b67f}';
+  document.head.appendChild(palette);
   root.querySelectorAll('pre[data-forum-code]').forEach(function(pre) {
     var code = pre.querySelector('code'), button = pre.parentElement.querySelector('[data-forum-code-copy]');
+    if (code && !pre.querySelector('.forum-code-gutter')) {
+      var gutter = document.createElement('span');
+      gutter.className = 'forum-code-gutter';
+      gutter.setAttribute('aria-hidden', 'true');
+      gutter.textContent = code.textContent.split('\n').map(function(_, i) { return String(i + 1); }).join('\n');
+      pre.insertBefore(gutter, code);
+    }
     if (!code || !button || !navigator.clipboard || !navigator.clipboard.writeText) return;
     var original = code.textContent, label = button.getAttribute('aria-label');
     button.hidden = false;
@@ -401,12 +412,7 @@ function forum_module_code_assets(string $base): string
       var code = pre.querySelector('code'), select = pre.parentElement.querySelector('[data-forum-code-mode]');
       if (!code || !select) return;
       var original = code.textContent;
-      var gutter = document.createElement('span');
-      gutter.className = 'forum-code-gutter';
-      gutter.setAttribute('aria-hidden', 'true');
-      gutter.textContent = original.split('\n').map(function(_, i) { return String(i + 1); }).join('\n');
-      pre.insertBefore(gutter, code);
-      var modes = {html:'text/html', css:'text/css', javascript:'text/javascript', php:'application/x-httpd-php', apache:'text/x-ewc-apache'};
+      var modes = {c:'text/x-c++src', html:'text/html', css:'text/css', javascript:'text/javascript', php:'application/x-httpd-php', apache:'text/x-ewc-apache'};
       function refresh() {
         var mode = select.value;
         if (mode === 'auto') mode = /<\?php|<\?=|\b(?:phpinfo|mysqli_query|var_dump|print_r)\s*\(|\b(?:echo|foreach|require_once|include_once)\b/i.test(original) ? 'php' : /<\/?[a-z][^>]*>/i.test(original) ? 'html' : /(?:^|\n)\s*(?:AddType|AddDefaultCharset|DirectoryIndex|RewriteRule|RewriteCond|Options|php_value)\b/i.test(original) ? 'apache' : /[.#][\w-]+\s*\{/.test(original) ? 'css' : /\b(?:function|const|let|var|document|window|jQuery)\b|\$\s*\(|=>|\.addEventListener\s*\(/.test(original) ? 'javascript' : /\$[a-z_][\w]*\s*(?:=|->)/i.test(original) ? 'php' : 'raw';
