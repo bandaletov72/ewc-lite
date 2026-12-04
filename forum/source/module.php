@@ -218,8 +218,10 @@ function forum_module_sections(bool $admin = false): array
         if (is_array($settings['_moderators'][$fields[1]] ?? null)) $moderators = $settings['_moderators'][$fields[1]];
         $ratingMap = is_array($settings['_ratings'] ?? null) ? $settings['_ratings'] : [];
         $ratings = array_key_exists($fields[1], $ratingMap) ? $ratingMap[$fields[1]] === true : $fields[1] === (string)forum_module_settings()['reviews_section'];
+        $guestMap = is_array($settings['_guest_replies'] ?? null) ? $settings['_guest_replies'] : [];
+        $guestReplies = !$private && !empty($guestMap[$fields[1]]);
         $sections[$fields[1]] = ['title' => $fields[2], 'description' => $fields[3], 'create' => $allowTopics, 'private'=>$private,
-            'icon' => trim($fields[9]), 'moderators'=>$moderators, 'ratings'=>$ratings];
+            'icon' => trim($fields[9]), 'moderators'=>$moderators, 'ratings'=>$ratings, 'guest_replies'=>$guestReplies];
     }
     if (!$sections && !is_file(SITE_ROOT . '/data/.legacy-forum/data/forums.txt.data')) {
         $sections['1'] = ['title' => 'Forum', 'description' => '', 'create' => true];
@@ -500,6 +502,7 @@ function forum_module_post(string $section, string $topic, string $title, string
     try {
         $sections = forum_module_sections(true);
         if (!isset($sections[$section]) || (!empty($sections[$section]['private']) && !forum_module_can_moderate_section($user, $section, $sections[$section]))) throw new RuntimeException('Forum section not found.');
+        if (!empty($user['guest']) && ($topic === '' || empty($sections[$section]['guest_replies']) || !empty($sections[$section]['private']))) throw new RuntimeException('Guest posting is not allowed.');
         $data = forum_module_new_data($section);
         $data['topics'] = is_array($data['topics'] ?? null) ? $data['topics'] : [];
         $data['replies'] = is_array($data['replies'] ?? null) ? $data['replies'] : [];
@@ -560,21 +563,20 @@ function forum_module_public_user(string $base): array
     return $user ? ['user' => $user, 'token' => $token] : [];
 }
 
-function forum_module_form(string $section, string $topic, string $base, string $token, bool $ru): string
+function forum_module_guest_token(string $base): string
+{
+    if (!forum_module_start_public_session($base)) return '';
+    if (!is_string($_SESSION['forumGuestCsrf'] ?? null)) $_SESSION['forumGuestCsrf'] = bin2hex(random_bytes(32));
+    $token = $_SESSION['forumGuestCsrf'];
+    session_write_close();
+    return $token;
+}
+
+function forum_module_form(string $section, string $topic, string $base, string $token, bool $ru, bool $guest = false): string
 {
     $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
     if (!is_string($path) || !preg_match('~\A/[A-Za-z0-9_/-]*\z~', $path) || strpos($path, '//') !== false) $path = '/';
     $picker = '';
-    if (is_file(SITE_ROOT . '/app/forum-smileys.php')) {
-        require_once SITE_ROOT . '/app/forum-smileys.php';
-        $picker = '<details><summary>' . ($ru ? 'Смайлы' : 'Smileys') . '</summary><div style="display:flex;flex-wrap:wrap;gap:.3rem;padding:.6rem 0">';
-        foreach (forum_smiley_map() as $name => $image) {
-            if (!preg_match('/\A[a-z0-9_]{1,48}\z/', $name)) continue;
-            $icon = site_url($base, 'app/forum-route.php') . '?smiley=' . rawurlencode($name);
-            $picker .= '<button type="button" data-forum-smiley="' . site_escape($name) . '" title="' . site_escape($name) . '" aria-label="' . site_escape($name) . '" style="padding:.3rem;line-height:1"><img src="' . site_escape($icon) . '" alt="" style="width:1.6rem;height:1.6rem;vertical-align:middle"></button>';
-        }
-        $picker .= '</div></details>';
-    }
     $picker .= '<details><summary>' . ($ru ? 'Эмодзи' : 'Emoji') . '</summary><div style="display:flex;flex-wrap:wrap;gap:.3rem;padding:.6rem 0">';
     foreach (['1f600','1f601','1f602','1f603','1f604','1f605','1f606','1f607','1f609','1f60a','1f60d','1f60e','1f614','1f622','1f62d','1f44d','1f44e','1f44f','1f64f','1f389','1f44c','2764','1f525','1f314'] as $code) {
         $picker .= '<button type="button" data-forum-open="[e]' . $code . '[/e]" title="' . ($ru ? 'Вставить эмодзи' : 'Insert emoji') . '" aria-label="' . ($ru ? 'Вставить эмодзи ' : 'Insert emoji ') . $code . '" style="padding:.3rem;line-height:1;font-size:1.4rem">&#x' . $code . ';</button>';
@@ -595,6 +597,7 @@ function forum_module_form(string $section, string $topic, string $base, string 
         . '<input type="hidden" name="section" value="' . site_escape($section) . '">'
         . '<input type="hidden" name="topic" value="' . site_escape($topic) . '">'
         . '<input type="hidden" name="return" value="' . site_escape($path) . '">'
+        . ($guest ? '<label style="position:absolute;left:-10000px" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label>' : '')
         . ($topic === '' ? '<label>' . ($ru ? 'Тема' : 'Topic') . '<input name="title" maxlength="200" required></label>' : '')
         . ($topic === '' ? forum_module_topic_icon_select('', $ru) : '')
         . (!empty(forum_module_sections(true)[$section]['ratings']) ? forum_module_rating_picker($ru, $topic === '') : '')
@@ -613,16 +616,21 @@ function forum_module_rating_picker(bool $ru, bool $newTopic): string
     return $html . '</span><label style="display:inline-flex;align-items:center;gap:.35rem;white-space:nowrap"><input type="radio" name="rating" value=""' . (!$newTopic ? ' checked' : '') . '> ' . ($ru ? 'Без оценки' : 'No rating') . '</label></div></fieldset>';
 }
 
+function forum_module_topic_emojis(): array
+{
+    return ['e-1f4ac'=>'💬', 'e-2753'=>'❓', 'e-1f4a1'=>'💡', 'e-1f527'=>'🔧', 'e-1f41e'=>'🐞', 'e-1f4e3'=>'📣', 'e-1f4bb'=>'💻', 'e-2b50'=>'⭐', 'e-2764'=>'❤️'];
+}
+
 function forum_module_valid_topic_icon(string $icon): string
 {
     $icons = ['comments', 'circle-question', 'lightbulb', 'wrench', 'bug', 'bullhorn', 'code', 'star', 'heart'];
-    if ($icon !== '' && !in_array($icon, $icons, true)) throw new RuntimeException('Invalid topic icon.');
+    if ($icon !== '' && !in_array($icon, $icons, true) && !isset(forum_module_topic_emojis()[$icon])) throw new RuntimeException('Invalid topic icon.');
     return $icon;
 }
 
 function forum_module_title_parts(string $title): array
 {
-    if (preg_match('/\A\[icon=(comments|circle-question|lightbulb|wrench|bug|bullhorn|code|star|heart)\]/', $title, $m))
+    if (preg_match('/\A\[icon=(comments|circle-question|lightbulb|wrench|bug|bullhorn|code|star|heart|e-[a-f0-9]{1,6})\]/', $title, $m) && (substr($m[1], 0, 2) !== 'e-' || isset(forum_module_topic_emojis()[$m[1]])))
         return [$m[1], substr($title, strlen($m[0]))];
     return ['', $title];
 }
@@ -725,10 +733,18 @@ function forum_module_search_results(string $query, array $sections, bool $ru): 
 
 function forum_module_topic_icon_select(string $selected, bool $ru): string
 {
-    $choices = [''=>'—', 'comments'=>'💬', 'circle-question'=>'?', 'lightbulb'=>'💡', 'wrench'=>'🔧', 'bug'=>'🐞', 'bullhorn'=>'📣', 'code'=>'</>', 'star'=>'★', 'heart'=>'♥'];
-    $html = '<label>' . ($ru ? 'Значок темы' : 'Topic icon') . '<select name="topic_icon">';
-    foreach ($choices as $value => $label) $html .= '<option value="' . site_escape($value) . '"' . ($value === $selected ? ' selected' : '') . '>' . site_escape($label) . '</option>';
-    return $html . '</select></label>';
+    $choices = [''=>'—'] + forum_module_topic_emojis();
+    $legacy = ['comments'=>'💬', 'circle-question'=>'❓', 'lightbulb'=>'💡', 'wrench'=>'🔧', 'bug'=>'🐞', 'bullhorn'=>'📣', 'code'=>'💻', 'star'=>'⭐', 'heart'=>'❤️'];
+    if (isset($legacy[$selected])) $choices = [$selected=>$legacy[$selected]] + $choices;
+    $id = 'forum-topic-icon-' . bin2hex(random_bytes(5));
+    $html = '<style>.forum-icon-picker{display:flex;gap:.4rem;flex-wrap:wrap}.forum-icon-picker input{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}.forum-icon-picker label{display:grid;place-items:center;width:2.5rem;height:2.5rem;border:1px solid var(--line);border-radius:.55rem;background:var(--surface);cursor:pointer;font-size:1.2rem;line-height:1}.forum-icon-picker input:checked+label{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}.forum-icon-picker input:focus-visible+label{outline:2px solid var(--accent);outline-offset:3px}</style>'
+        . '<fieldset style="border:0;padding:.35rem 0 .5rem;margin:0;min-width:0;flex:1 0 100%"><legend style="margin-bottom:.55rem">' . ($ru ? 'Значок темы' : 'Topic icon') . '</legend><div class="forum-icon-picker">';
+    $i = 0;
+    foreach ($choices as $value => $label) {
+        $key = $id . '-' . $i++;
+        $html .= '<input type="radio" name="topic_icon" id="' . $key . '" value="' . site_escape($value) . '" aria-label="' . ($value === '' ? ($ru ? 'Без значка' : 'No icon') : site_escape($label)) . '"' . ($value === $selected ? ' checked' : '') . '><label for="' . $key . '" title="' . ($value === '' ? ($ru ? 'Без значка' : 'No icon') : site_escape($label)) . '" aria-hidden="true">' . site_escape($label) . '</label>';
+    }
+    return $html . '</div></fieldset>';
 }
 
 function forum_module_login_prompt(string $base, bool $ru): string
@@ -933,15 +949,16 @@ function forum_module_render(string $argument, array $context): string
     $searchLabel = $ru ? 'Поиск по форуму' : 'Search the forum';
     $searchForm = '<form method="get" role="search" style="display:flex;gap:.5rem;align-items:stretch;min-width:0"><input type="search" name="forum_search" value="' . site_escape($search) . '" maxlength="160" required placeholder="' . $searchLabel . '" aria-label="' . $searchLabel . '" style="flex:1 1 0;width:0;min-width:0"><button type="submit" style="flex:0 0 auto;white-space:nowrap;word-break:normal;overflow-wrap:normal">' . ($ru ? 'Найти' : 'Search') . '</button></form>';
     if ((site_settings()['searchMode'] ?? '') === 'compact') {
-        $out .= '<style>.ewc-forum .forum-search-compact>summary::-webkit-details-marker{display:none}.ewc-forum .forum-search-field{position:absolute;z-index:10;right:calc(100% + .45rem);top:0;width:min(25rem,calc(100vw - 5.1rem));height:2.75rem;transform-origin:right}.ewc-forum .forum-search-field input{box-sizing:border-box;width:100%;height:100%;min-width:0;background:var(--surface)}.ewc-forum .forum-search-compact[open] .forum-search-field{animation:forum-search-expand .18s ease-out}@keyframes forum-search-expand{from{transform:scaleX(.1);opacity:0}to{transform:scaleX(1);opacity:1}}@media(prefers-reduced-motion:reduce){.ewc-forum .forum-search-compact[open] .forum-search-field{animation:none}}</style><details class="forum-search-compact" style="justify-self:end;position:relative;max-width:100%"' . ($search !== '' ? ' open' : '') . '>'
+        $searchHtml = '<style>.ewc-forum .forum-search-compact>summary::-webkit-details-marker{display:none}.ewc-forum .forum-search-field{position:absolute;z-index:10;right:calc(100% + .45rem);top:0;width:min(25rem,calc(100vw - 5.1rem));height:2.75rem;transform-origin:right}.ewc-forum .forum-search-field input{box-sizing:border-box;width:100%;height:100%;min-width:0;background:var(--surface)}.ewc-forum .forum-search-compact[open] .forum-search-field{animation:forum-search-expand .18s ease-out}@keyframes forum-search-expand{from{transform:scaleX(.1);opacity:0}to{transform:scaleX(1);opacity:1}}@media(prefers-reduced-motion:reduce){.ewc-forum .forum-search-compact[open] .forum-search-field{animation:none}}</style><details class="forum-search-compact" style="justify-self:end;position:relative;max-width:100%"' . ($search !== '' ? ' open' : '') . '>'
             . '<summary title="' . $searchLabel . '" aria-label="' . $searchLabel . '" onclick="var s=this;setTimeout(function(){if(s.parentElement.open)s.parentElement.querySelector(\'input\').focus()},0)" style="display:grid;place-items:center;width:2.75rem;height:2.75rem;border:1px solid var(--line);border-radius:.55rem;color:var(--accent);background:var(--surface);cursor:pointer;list-style:none">'
             . '<svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 18H8l-4 3v-4a7 7 0 0 1 4-13h4a7 7 0 0 1 7 7"/><circle cx="16" cy="15" r="3"/><path d="m18.3 17.3 2.7 2.7"/></svg></summary>'
             . '<form class="forum-search-field" method="get" role="search"><input type="search" name="forum_search" value="' . site_escape($search) . '" maxlength="160" required placeholder="' . $searchLabel . '" aria-label="' . $searchLabel . '"></form></details>';
     } else {
-        $out .= '<div style="justify-self:end;width:min(100%,25rem)">' . $searchForm . '</div>';
+        $searchHtml = '<div style="justify-self:end;width:min(100%,25rem)">' . $searchForm . '</div>';
     }
-    if ($search !== '') return $out . forum_module_search_results($search, $sections, $ru) . '</div>';
+    if ($search !== '') return $out . $searchHtml . forum_module_search_results($search, $sections, $ru) . '</div>';
     if ($section === '') {
+        $out .= $searchHtml;
         if (!$sections) return $out . '<p>' . site_escape($labels[4]) . '</p></div>';
         $assignedModerators = [];
         try {
@@ -977,7 +994,9 @@ function forum_module_render(string $argument, array $context): string
     $lines = preg_split('/\r\n|\r|\n/', rtrim(forum_module_read('data/' . $section . '/topics.txt'), "\r\n"));
     if ($topic === '') {
         $canCreate = $sections[$section]['create'] || ($session && forum_module_is_admin($session['user']));
-        if ($canCreate && $session) $out .= '<div><a class="button button-primary" style="color:var(--on-accent)" href="#forum-new-topic">' . ($ru ? 'Новая тема' : 'New topic') . '</a></div>';
+        $out .= '<div style="display:flex;align-items:center;gap:1rem;min-width:0">';
+        if ($canCreate && $session) $out .= '<a class="button button-primary" style="color:var(--on-accent);flex:none" href="#forum-new-topic">' . ($ru ? 'Новая тема' : 'New topic') . '</a>';
+        $out .= '<div style="margin-inline-start:auto;min-width:0">' . $searchHtml . '</div></div>';
         $topics = [];
         $newTopics = is_array($newData['topics'] ?? null) ? array_reverse($newData['topics'], true) : [];
         foreach ($newTopics as $id => $item) {
@@ -1010,15 +1029,17 @@ function forum_module_render(string $argument, array $context): string
             $last = forum_module_last_post($section, $item['id'], is_array($topicPosts) ? $topicPosts : []);
             list($topicIcon, $displayTitle) = forum_module_title_parts($item['title']);
             $topicIcon = $topicIcon ?: 'comments';
+            $topicPageCount = max(1, (int)ceil((int)$item['count'] / max(1, (int)$settings['posts_per_page'])));
+            $badgeOpacity = min(.5, max(0, $topicPageCount - 1) * .06);
             $out .= '<article class="forum-topic-card" style="display:flex;align-items:center;gap:.9rem;flex-wrap:wrap;padding:1.1rem;border:1px solid var(--line);border-radius:.8rem;background:var(--surface);min-width:0">'
                 . '<div style="display:flex;align-items:flex-start;gap:.75rem;flex:1 1 22rem;min-width:min(100%,16rem)">'
                 . '<span style="display:inline-flex;align-items:center;justify-content:center;gap:.2rem;min-width:1.5rem;min-height:1.6rem;flex:none">' . (!empty($item['pinned']) ? forum_module_topic_icon('pin', $ru) : '') . (!empty($item['closed']) ? forum_module_topic_icon('lock', $ru) : '') . '</span>'
-                . '<span aria-hidden="true" style="display:grid;place-items:center;width:1.6rem;min-height:1.6rem;color:var(--accent);font-size:1.2rem;flex:none">' . ($topicIcon === 'comments' ? '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5c0 4-3.6 7-8 7-1.1 0-2.1-.2-3.1-.5L4 20l1.3-4A6.4 6.4 0 0 1 4 11.5c0-4 3.6-7 8-7s8 3 8 7z"/></svg>' : '<i class="fa fa-' . site_escape($topicIcon) . '"></i>') . '</span>'
+                . '<span aria-hidden="true" style="display:grid;place-items:center;width:1.6rem;min-height:1.6rem;color:var(--accent);font-size:1.2rem;flex:none">' . ($topicIcon === 'comments' ? '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5c0 4-3.6 7-8 7-1.1 0-2.1-.2-3.1-.5L4 20l1.3-4A6.4 6.4 0 0 1 4 11.5c0-4 3.6-7 8-7s8 3 8 7z"/></svg>' : (isset(forum_module_topic_emojis()[$topicIcon]) ? site_escape(forum_module_topic_emojis()[$topicIcon]) : '<i class="fa fa-' . site_escape($topicIcon) . '"></i>')) . '</span>'
                 . '<div style="min-width:0"><a style="text-decoration:none;font-size:1.04rem;line-height:1.35" href="?forum_section='
                 . rawurlencode($section) . '&amp;forum_topic=' . rawurlencode($item['id']) . '"><strong>' . site_escape($displayTitle) . '</strong></a>'
                 . forum_module_pagination((int)$item['count'], 1, 'forum_section=' . rawurlencode($section) . '&amp;forum_topic=' . rawurlencode($item['id']), $settings['posts_per_page'], true) . '</div></div>'
                 . '<div style="display:flex;align-items:center;gap:.85rem;flex-wrap:wrap;margin-inline-start:auto">'
-                . '<span title="' . site_escape($labels[3] . ': ' . $item['count']) . '" aria-label="' . site_escape($labels[3] . ': ' . $item['count']) . '" style="display:inline-flex;gap:.4rem;align-items:center;padding:.25rem .65rem;border:1px solid var(--line);border-radius:999px;color:var(--accent);font-size:.88rem;font-weight:700">'
+                . '<span title="' . site_escape($labels[3] . ': ' . $item['count']) . '" aria-label="' . site_escape($labels[3] . ': ' . $item['count']) . '" style="display:inline-flex;gap:.4rem;align-items:center;padding:.25rem .65rem;border:1px solid var(--line);border-radius:999px;color:var(--accent);background:rgba(220,38,38,' . number_format($badgeOpacity, 2, '.', '') . ');font-size:.88rem;font-weight:700">'
                 . '<svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 11.5c0 4-3.6 7-8 7-1.1 0-2.1-.2-3.1-.5L4 20l1.3-4A6.4 6.4 0 0 1 4 11.5c0-4 3.6-7 8-7s8 3 8 7z"/></svg>' . $item['count'] . '</span>';
             if (($item['rating'] ?? 0) > 0) $out .= forum_module_stars($item['rating']);
             if (!empty($last['time'])) {
@@ -1038,6 +1059,7 @@ function forum_module_render(string $argument, array $context): string
         if ($canCreate) $out .= $session ? forum_module_form($section, '', $context['base'] ?? '', $session['token'], $ru) : forum_module_login_prompt($context['base'] ?? '', $ru);
         return $out . '</div>';
     }
+    $out .= $searchHtml;
     $listed = false;
     for ($i = 3; $i < count($lines); $i += 5) {
         if (trim($lines[$i]) === $topic) { $listed = true; break; }
@@ -1049,7 +1071,7 @@ function forum_module_render(string $argument, array $context): string
     $lines = $record === '' ? [] : preg_split('/\r\n|\r|\n/', rtrim($record, "\r\n"));
     $topicTitle = forum_module_topic_title($section, $topic, $newData);
     list($topicIcon, $displayTitle) = forum_module_title_parts($topicTitle);
-    $out .= '<h2 style="margin:.25rem 0">' . ($topicIcon !== '' ? '<i class="fa fa-' . site_escape($topicIcon) . '" aria-hidden="true"></i> ' : '') . site_escape($displayTitle) . '</h2>';
+    $out .= '<h2 style="margin:.25rem 0">' . ($topicIcon !== '' ? (isset(forum_module_topic_emojis()[$topicIcon]) ? site_escape(forum_module_topic_emojis()[$topicIcon]) : '<i class="fa fa-' . site_escape($topicIcon) . '" aria-hidden="true"></i>') . ' ' : '') . site_escape($displayTitle) . '</h2>';
     if ($canModerate) {
         $closed = forum_module_is_closed($section, $topic);
         $out .= '<div style="display:flex;gap:.6rem;flex-wrap:wrap">' . forum_module_moderation_form($section, $topic, $context['base'] ?? '', $session['token'], 'edit-topic', $ru ? 'Сохранить' : 'Save', ['message'=>$topicTitle])
@@ -1085,7 +1107,11 @@ function forum_module_render(string $argument, array $context): string
         $out .= '</article>';
     }
     $out .= forum_module_pagination($total, $page, 'forum_section=' . rawurlencode($section) . '&amp;forum_topic=' . rawurlencode($topic), $perPage);
-    if (!forum_module_is_closed($section, $topic)) $out .= $session ? forum_module_form($section, $topic, $context['base'] ?? '', $session['token'], $ru) : forum_module_login_prompt($context['base'] ?? '', $ru);
+    if (!forum_module_is_closed($section, $topic)) {
+        if ($session) $out .= forum_module_form($section, $topic, $context['base'] ?? '', $session['token'], $ru);
+        elseif (!empty($sections[$section]['guest_replies']) && ($guestToken = forum_module_guest_token($context['base'] ?? '')) !== '') $out .= forum_module_form($section, $topic, $context['base'] ?? '', $guestToken, $ru, true);
+        else $out .= forum_module_login_prompt($context['base'] ?? '', $ru);
+    }
     if (strpos($out, 'data-forum-code') !== false) $out .= forum_module_code_assets($context['base'] ?? '');
     return $out . '</div>';
 }
