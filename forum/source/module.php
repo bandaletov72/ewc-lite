@@ -20,13 +20,50 @@ function forum_module_text(string $text): string
     return nl2br(site_escape(html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8')), false);
 }
 
+function forum_module_legacy_url(string $url): string
+{
+    static $enabled = null;
+    if ($enabled === null) $enabled = !empty(site_settings()['legacyEwcCompatibility']);
+    if (!$enabled || !is_file(SITE_ROOT . '/app/compat-ewc-old-go.php')) return $url;
+    $parts = parse_url($url);
+    if (!is_array($parts) || !isset($parts['query']) || !preg_match('~(?:\A|/)go\.php\z~i', $parts['path'] ?? '')) return $url;
+    $host = strtolower($parts['host'] ?? '');
+    $own = strtolower(preg_replace('/:\d+$/', '', $_SERVER['HTTP_HOST'] ?? ''));
+    if ($host !== '' && preg_replace('/^www\./', '', $host) !== preg_replace('/^www\./', '', $own)) return $url;
+    require_once SITE_ROOT . '/app/compat-ewc-old-go.php';
+    return site_legacy_go_target($parts['query']) ?? $url;
+}
+
 function forum_module_bbcode_link(string $raw, string $label): string
 {
-    $url = trim(html_entity_decode($raw, ENT_QUOTES | ENT_HTML5, 'UTF-8'), " \t\r\n\"'");
+    $url = forum_module_legacy_url(trim(html_entity_decode($raw, ENT_QUOTES | ENT_HTML5, 'UTF-8'), " \t\r\n\"'"));
     if (preg_match('~\A(?:https?://[^\s<>"\']+|/(?!/)[^\s<>"\']*|[A-Za-z0-9_][A-Za-z0-9_./?=&%#-]*)\z~i', $url)) {
         return '<a href="' . str_replace(['[', ']'], ['&#91;', '&#93;'], site_escape($url)) . '" rel="nofollow noopener noreferrer">' . $label . '</a>';
     }
     return $label;
+}
+
+function forum_module_autolink(string $html): string
+{
+    $parts = preg_split('~(<[^>]*>)~', $html, -1, PREG_SPLIT_DELIM_CAPTURE);
+    if (!is_array($parts)) return $html;
+    $inside = 0;
+    foreach ($parts as &$part) {
+        if (isset($part[0]) && $part[0] === '<') {
+            if (preg_match('~^<(?:a|pre|code)\b~i', $part)) $inside++;
+            elseif (preg_match('~^</(?:a|pre|code)\s*>~i', $part)) $inside = max(0, $inside - 1);
+            continue;
+        }
+        if ($inside) continue;
+        $part = preg_replace_callback('~https?://[^\s<>"\[\]]+~iu', static function (array $match): string {
+            $value = rtrim($match[0], '.,;!'); $suffix = substr($match[0], strlen($value));
+            $url = forum_module_legacy_url(html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+            if (!preg_match('~\Ahttps?://[^\s<>"\']+\z~i', $url)) return $match[0];
+            $text = $url === html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8') ? $value : site_escape($url);
+            return '<a href="' . site_escape($url) . '" rel="nofollow noopener noreferrer">' . $text . '</a>' . $suffix;
+        }, $part) ?? $part;
+    }
+    return implode('', $parts);
 }
 
 /** Render only the historical BBCode that can be represented safely. */
@@ -36,7 +73,8 @@ function forum_module_bbcode(string $html, string $base = ''): string
     if (!is_array($parts)) return $html;
     foreach ($parts as $index => $part) {
         if (preg_match('~\A\[code\](.*?)\[/code\]\z~isu', $part, $code)) {
-            $parts[$index] = '<pre><code>' . site_escape(html_entity_decode($code[1], ENT_QUOTES | ENT_HTML5, 'UTF-8')) . '</code></pre>';
+            $codeText = preg_replace('~<br\s*/?>~i', "\n", $code[1]) ?? $code[1];
+            $parts[$index] = '<pre><code>' . site_escape(html_entity_decode($codeText, ENT_QUOTES | ENT_HTML5, 'UTF-8')) . '</code></pre>';
             continue;
         }
         $part = preg_replace_callback('~\[img\]\s*([^\[\]<>\s]+)\s*\[/img\]~iu', static function (array $m): string {
@@ -91,7 +129,9 @@ function forum_module_bbcode(string $html, string $base = ''): string
             return '<blockquote>' . ($author !== '' ? '<strong>' . $author . '</strong><br>' : '') . $match[2] . '</blockquote>';
         }, $part) ?? $part;
     }
-    return str_replace('<blockquote>', '<blockquote style="margin:1rem 0;padding:.8rem 1rem;border-inline-start:4px solid var(--accent);border-radius:.35rem;background:var(--accent-wash);color:var(--ink);overflow-wrap:anywhere">', implode('', $parts));
+    $result = str_replace('<blockquote>', '<blockquote style="margin:1rem 0;padding:.8rem 1rem;border-inline-start:4px solid var(--accent);border-radius:.35rem;background:var(--accent-wash);color:var(--ink);overflow-wrap:anywhere">', implode('', $parts));
+    $result = str_replace('<pre>', '<pre style="white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;max-width:100%">', $result);
+    return forum_module_autolink($result);
 }
 
 function forum_module_message(string $text, string $base = ''): string
@@ -112,7 +152,7 @@ function forum_module_message(string $text, string $base = ''): string
             foreach ($node->childNodes as $child) $content .= $render($child);
             if ($tag === 'br') return '<br>';
             if ($tag === 'a') {
-                $href = trim($node->getAttribute('href'));
+                $href = forum_module_legacy_url(trim($node->getAttribute('href')));
                 if (preg_match('~\A(?:https?://[^\s<>"\']+|/(?!/)[^\s<>"\']*)\z~i', $href))
                     return '<a href="' . str_replace(['[', ']'], ['&#91;', '&#93;'], site_escape($href)) . '" rel="nofollow noopener noreferrer">' . $content . '</a>';
                 return $content;
@@ -282,7 +322,7 @@ function forum_module_form(string $section, string $topic, string $base, string 
     foreach ($bbButtons as $button) $toolbar .= '<button type="button" data-forum-open="' . site_escape($button[2]) . '" data-forum-close="' . site_escape($button[3]) . '" title="' . site_escape($button[1]) . '" aria-label="' . site_escape($button[1]) . '">' . site_escape($button[0]) . '</button>';
     $toolbar .= '</div><script>(function(s){var f=s.closest("form");f.addEventListener("click",function(e){var b=e.target.closest("[data-forum-smiley],[data-forum-open]");if(!b)return;var t=f.querySelector("textarea[name=message]");if(!t)return;var start=t.selectionStart,end=t.selectionEnd,open=b.dataset.forumSmiley?"#"+b.dataset.forumSmiley+"#":b.dataset.forumOpen,close=b.dataset.forumClose||"",selected=t.value.slice(start,end);t.setRangeText(open+selected+close,start,end,"end");if(!b.dataset.forumSmiley)t.setSelectionRange(start+open.length,start+open.length+selected.length);t.dispatchEvent(new Event("input",{bubbles:true}));t.focus();});})(document.currentScript);</script>';
     return '<form' . ($topic === '' ? ' id="forum-new-topic"' : '') . ' method="post" action="' . site_escape(site_url($base, 'app/forum-route.php')) . '" class="form-stack">'
-        . ($topic === '' ? '<h2>' . ($ru ? 'Новая тема' : 'New topic') . '</h2>' : '')
+        . ($topic === '' ? '<h2 style="font-size:1.25rem;line-height:1.3;margin:.5rem 0">' . ($ru ? 'Новая тема' : 'New topic') . '</h2>' : '')
         . '<input type="hidden" name="csrf" value="' . site_escape($token) . '">'
         . '<input type="hidden" name="section" value="' . site_escape($section) . '">'
         . '<input type="hidden" name="topic" value="' . site_escape($topic) . '">'
@@ -383,7 +423,7 @@ function forum_module_pagination(int $total, int $page, string $query, int $perP
 {
     $pages = max(1, (int)ceil($total / max(1, $perPage)));
     if ($pages === 1) return '';
-    $out = '<nav aria-label="Pages" style="display:flex;gap:.32rem;align-items:center;flex-wrap:wrap;font-size:.9em">';
+    $out = '<nav aria-label="Pages" style="display:flex;gap:' . ($topicList ? '.32rem' : '.45rem') . ';align-items:center;flex-wrap:wrap;font-size:' . ($topicList ? '.9em' : '1.8em') . '">';
     if (!$topicList && $page > 1) $out .= '<a href="?' . $query . '&amp;forum_page=' . ($page - 1) . '">←</a>';
     $visible = [];
     for ($i = 1; $i <= min(9, $pages); $i++) $visible[$i] = true;
@@ -407,7 +447,7 @@ function forum_module_render(string $argument, array $context): string
     $sections = forum_module_sections((bool)site_editor_session($context['base'] ?? ''));
     $section = isset($_GET['forum_section']) && is_string($_GET['forum_section']) && ctype_digit($_GET['forum_section']) ? $_GET['forum_section'] : '';
     $topic = isset($_GET['forum_topic']) && is_string($_GET['forum_topic']) && ctype_digit($_GET['forum_topic']) ? $_GET['forum_topic'] : '';
-    $out = '<div class="ewc-forum" style="display:grid;gap:1rem">';
+    $out = '<div class="ewc-forum" style="display:grid;gap:1rem;min-width:0;overflow-wrap:anywhere;word-break:break-word">';
     if ($section === '') {
         if (!$sections) return $out . '<p>' . site_escape($labels[4]) . '</p></div>';
         foreach ($sections as $id => $item) {
