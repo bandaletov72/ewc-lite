@@ -34,7 +34,7 @@ if ($input('moderation') !== '') {
     try {
         $section = $input('section'); $topic = $input('topic'); $action = $input('moderation');
         if (in_array($action, ['delete-topic','delete-post'], true) && $input('confirm') !== '1') throw new RuntimeException('Confirmation required.');
-        forum_module_moderate($section, $topic, $action, $input('post'), $input('message'), $input('revision'), $user);
+        forum_module_moderate($section, $topic, $action, $input('post'), $input('message'), $input('revision'), $user, $action === 'edit-topic' ? $input('topic_icon') : null);
         $return = $input('return');
         if (!preg_match('~\A/[A-Za-z0-9_/-]*\z~', $return) || strpos($return, '//') !== false) $return = site_url($base);
         session_write_close();
@@ -48,7 +48,9 @@ if ($input('moderation') !== '') {
 if (($_SESSION['forumLastPost'] ?? 0) > time() - 5) { http_response_code(429); exit; }
 try {
     $section = $input('section');
-    $topic = forum_module_post($section, $input('topic'), $input('title'), $input('message'), $user);
+    $rating = $input('rating');
+    if ($rating !== '' && !preg_match('/\A[1-5]\z/', $rating)) throw new RuntimeException('Invalid rating.');
+    $topic = forum_module_post($section, $input('topic'), $input('title'), $input('message'), $user, (int)$rating, $input('topic_icon'));
     $page = forum_module_last_page($section, $topic);
     $_SESSION['forumLastPost'] = time();
     $return = $input('return');
@@ -61,3 +63,4 @@ try {
     header('Content-Type: text/plain; charset=UTF-8');
     echo site_region_settings()['public'] === 'ru' ? 'Не удалось сохранить сообщение. Проверь поля и состояние темы.' : 'Could not save the message. Check the fields and topic.';
 }
+
