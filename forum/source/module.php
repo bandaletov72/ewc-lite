@@ -113,6 +113,15 @@ function forum_module_bbcode(string $html, string $base = ''): string
         foreach (['b' => 'strong', 'i' => 'em', 'u' => 'u', 'sup' => 'sup', 'q' => 'blockquote'] as $old => $tag) {
             $part = preg_replace('~\[' . $old . '\](.*?)\[/' . $old . '\]~isu', '<' . $tag . '>$1</' . $tag . '>', $part) ?? $part;
         }
+        $part = preg_replace_callback('~\[e\]([a-f0-9]{1,6}(?:-[a-f0-9]{1,6}){0,7})\[/e\]~i', static function (array $match): string {
+            $emoji = '';
+            foreach (explode('-', $match[1]) as $hex) {
+                $code = hexdec($hex);
+                if ($code < 0x20 || ($code >= 0x7f && $code <= 0x9f) || ($code >= 0xd800 && $code <= 0xdfff) || $code > 0x10ffff) return $match[0];
+                $emoji .= '&#x' . dechex($code) . ';';
+            }
+            return $emoji;
+        }, $part) ?? $part;
         $part = preg_replace_callback('~\[a\s+href=([^\]]+)\](.*?)\[/a\]~isu', static function (array $m) use ($base): string {
             return forum_module_bbcode_link($m[1], $m[2], $base);
         }, $part) ?? $part;
@@ -356,10 +365,11 @@ function forum_module_posts(string $section, string $topic, array $data): array
     $lines = $record === '' ? [] : preg_split('/\r\n|\r|\n/', rtrim($record, "\r\n"));
     if ($lines) array_shift($lines);
     $posts = [];
+    $ratingsEnabled = !empty(forum_module_sections(true)[$section]['ratings']);
     for ($i = 0; $i + 2 < count($lines); $i += 3) {
         $author = explode('|', $lines[$i + 1]);
         $posts['l' . intdiv($i, 3)] = ['author'=>($author[2] ?? '') !== '' ? $author[2] : ($author[0] ?? ''), 'login'=>trim((string)(($author[2] ?? '') !== '' ? $author[2] : ($author[0] ?? ''))),
-            'rating'=>$i === 0 && $section === (string)forum_module_settings()['reviews_section'] ? max(0, min(5, (int)($author[5] ?? 0))) : 0,
+            'rating'=>$ratingsEnabled ? max(0, min(5, (int)($author[5] ?? 0))) : 0,
             'time'=>ctype_digit(trim($lines[$i])) ? (int)$lines[$i] : 0, 'message'=>$lines[$i + 2], 'legacy'=>true, 'legacy_author'=>true];
     }
     $newTopic = isset($data['topics'][$topic]) && is_array($data['topics'][$topic]);
@@ -499,12 +509,12 @@ function forum_module_post(string $section, string $topic, string $title, string
         for ($i = 3; $i < count($legacyLines); $i += 5) if (ctype_digit(trim($legacyLines[$i]))) $legacy[trim($legacyLines[$i])] = true;
         $post = ['author' => (string)($user['name'] ?? ''), 'user_id'=>(string)$user['id'], 'login'=>(string)($user['legacy_login'] ?? ''),
             'time' => time(), 'message' => trim($message), 'admin'=>!empty($user['forum_admin'])];
+        if ($rating < 0 || $rating > 5 || ($rating && empty($sections[$section]['ratings']))) throw new RuntimeException('Invalid rating.');
+        if ($rating) $post['rating'] = $rating;
         if ($topic === '') {
             if ((!$sections[$section]['create'] && !forum_module_is_admin($user)) || trim($title) === '' || count($data['topics']) >= 2000) throw new RuntimeException('Cannot create a topic.');
-            if ($rating < 0 || $rating > 5 || ($rating && empty($sections[$section]['ratings']))) throw new RuntimeException('Invalid rating.');
             $icon = forum_module_valid_topic_icon($icon);
             if ($icon !== '') $title = '[icon=' . $icon . ']' . trim($title);
-            if ($rating) $post['rating'] = $rating;
             do { $topic = (string)random_int(1000000000, 1999999999); }
             while (isset($legacy[$topic]) || isset($data['topics'][$topic]));
             $data['topics'][$topic] = ['title' => trim($title), 'posts' => [$post]];
@@ -565,6 +575,11 @@ function forum_module_form(string $section, string $topic, string $base, string 
         }
         $picker .= '</div></details>';
     }
+    $picker .= '<details><summary>' . ($ru ? 'Эмодзи' : 'Emoji') . '</summary><div style="display:flex;flex-wrap:wrap;gap:.3rem;padding:.6rem 0">';
+    foreach (['1f600','1f601','1f602','1f603','1f604','1f605','1f606','1f607','1f609','1f60a','1f60d','1f60e','1f614','1f622','1f62d','1f44d','1f44e','1f44f','1f64f','1f389','1f44c','2764','1f525','1f314'] as $code) {
+        $picker .= '<button type="button" data-forum-open="[e]' . $code . '[/e]" title="' . ($ru ? 'Вставить эмодзи' : 'Insert emoji') . '" aria-label="' . ($ru ? 'Вставить эмодзи ' : 'Insert emoji ') . $code . '" style="padding:.3rem;line-height:1;font-size:1.4rem">&#x' . $code . ';</button>';
+    }
+    $picker .= '</div></details>';
     $bbButtons = [
         ['B', $ru ? 'Жирный' : 'Bold', '[b]', '[/b]'], ['I', $ru ? 'Курсив' : 'Italic', '[i]', '[/i]'],
         ['U', $ru ? 'Подчёркнутый' : 'Underline', '[u]', '[/u]'], ['URL', $ru ? 'Ссылка' : 'Link', '[url]', '[/url]'],
@@ -582,9 +597,20 @@ function forum_module_form(string $section, string $topic, string $base, string 
         . '<input type="hidden" name="return" value="' . site_escape($path) . '">'
         . ($topic === '' ? '<label>' . ($ru ? 'Тема' : 'Topic') . '<input name="title" maxlength="200" required></label>' : '')
         . ($topic === '' ? forum_module_topic_icon_select('', $ru) : '')
-        . ($topic === '' && !empty(forum_module_sections(true)[$section]['ratings']) ? '<label>' . ($ru ? 'Оценка' : 'Rating') . '<select name="rating"><option value="5">★★★★★</option><option value="4">★★★★☆</option><option value="3">★★★☆☆</option><option value="2">★★☆☆☆</option><option value="1">★☆☆☆☆</option></select></label>' : '')
+        . (!empty(forum_module_sections(true)[$section]['ratings']) ? forum_module_rating_picker($ru, $topic === '') : '')
         . $toolbar . $picker . '<label>' . ($ru ? 'Сообщение' : 'Message') . '<textarea name="message" maxlength="10000" required rows="5"></textarea></label>'
         . '<div><button type="submit" class="button-primary">' . ($ru ? 'Отправить' : 'Post') . '</button></div></form>';
+}
+
+function forum_module_rating_picker(bool $ru, bool $newTopic): string
+{
+    $id = 'forum-rating-' . bin2hex(random_bytes(5));
+    $html = '<style>.forum-rating-stars{display:inline-flex;direction:rtl;gap:.15rem}.forum-rating-stars input{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}.forum-rating-stars label{cursor:pointer;color:var(--muted);font-size:1.8rem;line-height:1}.forum-rating-stars input:checked~label,.forum-rating-stars label:hover,.forum-rating-stars label:hover~label{color:#e4a338}.forum-rating-stars input:focus-visible+label{outline:2px solid var(--accent);outline-offset:2px}</style>'
+        . '<fieldset style="margin:0;padding:.65rem .85rem;border:1px solid var(--line);border-radius:.65rem"><legend>' . ($ru ? 'Оценка' : 'Rating') . '</legend><div style="display:flex;align-items:center;gap:.6rem 1rem;flex-wrap:wrap"><span class="forum-rating-stars">';
+    for ($i = 5; $i >= 1; $i--) {
+        $html .= '<input type="radio" name="rating" id="' . $id . '-' . $i . '" value="' . $i . '" aria-label="' . $i . '/5"' . ($newTopic && $i === 5 ? ' checked' : '') . '><label for="' . $id . '-' . $i . '" title="' . $i . '/5" aria-hidden="true">★</label>';
+    }
+    return $html . '</span><label style="display:inline-flex;align-items:center;gap:.35rem;white-space:nowrap"><input type="radio" name="rating" value=""' . (!$newTopic ? ' checked' : '') . '> ' . ($ru ? 'Без оценки' : 'No rating') . '</label></div></fieldset>';
 }
 
 function forum_module_valid_topic_icon(string $icon): string
@@ -967,7 +993,7 @@ function forum_module_render(string $argument, array $context): string
             $meta = explode('^', $lines[$i + 1] ?? '');
             $count = !empty(forum_module_moderation($newData, $id)['posts']) ? count(forum_module_posts($section, $id, $newData)) : max(0, (int)($lines[$i + 4] ?? 0)) + 1 + (is_array($added) ? count($added) : 0);
             $topics[] = ['id'=>$id, 'title'=>(string)(forum_module_moderation($newData, $id)['title'] ?? html_entity_decode(strip_tags($lines[$i + 2]), ENT_QUOTES | ENT_HTML5, 'UTF-8')), 'count'=>$count,
-                'rating'=>$section === (string)$settings['reviews_section'] ? max(0, min(5, (int)($meta[2] ?? 0))) : 0];
+                'rating'=>!empty($sections[$section]['ratings']) ? max(0, min(5, (int)($meta[2] ?? 0))) : 0];
         }
         foreach ($topics as $order => &$item) {
             $item['pinned'] = forum_module_is_pinned($section, $item['id'], $newData);
