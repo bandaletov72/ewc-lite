@@ -21,6 +21,54 @@ function forum_import_utf8(string $bytes): string
     return $converted;
 }
 
+/** Restore legacy poll totals only; never copy old scripts or IP-address files. */
+function forum_import_polls(string $sourceRoot): array
+{
+    $root = realpath($sourceRoot);
+    $poll = $root === false ? false : realpath($root . '/poll');
+    if ($poll === false || !is_dir($poll) || is_link($root . '/poll') || dirname($poll) !== $root) {
+        return ['found'=>0, 'imported'=>0, 'existing'=>0];
+    }
+    $items = [];
+    foreach (glob($poll . '/*/*.txt') ?: [] as $file) {
+        $bucket = dirname($file);
+        $name = basename($file, '.txt');
+        if (!preg_match('/\A[a-f0-9]{32}\z/', $name) || basename($bucket) !== substr($name, 0, 3)
+            || is_link($bucket) || is_link($file) || !is_file($file) || filesize($file) > 65536) continue;
+        $real = realpath($file);
+        if ($real === false || strpos($real, $poll . DIRECTORY_SEPARATOR) !== 0) continue;
+        $text = file_get_contents($real);
+        if (!is_string($text)) continue;
+        $counts = [];
+        foreach (preg_split('/\r\n|\r|\n/', trim($text)) ?: [] as $value) {
+            $value = trim($value);
+            if ($value === '') continue;
+            if (!ctype_digit($value) || strlen($value) > 9 || count($counts) >= 200) { $counts = []; break; }
+            $counts[] = (int)$value;
+        }
+        if (!$counts) continue;
+        $closedDir = $bucket . '/' . $name;
+        $closed = !is_link($closedDir) && !is_link($closedDir . '/closed.txt') && is_file($closedDir . '/closed.txt');
+        $items[$name] = ['counts'=>$counts, 'closed'=>$closed];
+        if (count($items) >= 10000) break;
+    }
+    $result = ['found'=>count($items), 'imported'=>0, 'existing'=>0];
+    if (!$items) return $result;
+    $lock = admin_lock();
+    try {
+        $file = SITE_ROOT . '/data/.forum-section-0.php';
+        $saved = site_read_record($file, 8388608);
+        $saved['_legacy_polls'] = is_array($saved['_legacy_polls'] ?? null) ? $saved['_legacy_polls'] : [];
+        foreach ($items as $hash => $record) {
+            if (isset($saved['_legacy_polls'][$hash])) { $result['existing']++; continue; }
+            $saved['_legacy_polls'][$hash] = $record;
+            $result['imported']++;
+        }
+        if ($result['imported']) admin_write_record($file, $saved, 8388608);
+    } finally { fclose($lock); }
+    return $result;
+}
+
 function forum_import_is_text(string $name, string $bytes): bool
 {
     if (strpos($bytes, "\0") !== false) return false;
@@ -30,109 +78,6 @@ function forum_import_is_text(string $name, string $bytes): bool
         'csv', 'ini', 'md', 'log', 'htaccess', 'htpasswd', 'dat', 'man',
         'less', 'svg', 'htc', 'gitignore', 'jshintrc', 'eslintrc'
     ], true);
-}
-
-/** Restore referenced pictures without changing the backup or existing files. */
-function forum_import_restore_images(string $backupRoot, string $siteHost): array
-{
-    $backupRoot = realpath($backupRoot);
-    $siteRoot = realpath(SITE_ROOT);
-    $forumRoot = realpath(SITE_ROOT . '/data/.legacy-forum/data');
-    if ($backupRoot === false || $siteRoot === false || $forumRoot === false || !is_dir($backupRoot)
-        || is_link(SITE_ROOT . '/data/.legacy-forum')) throw new RuntimeException('Forum or backup not found.');
-    $descriptor = $forumRoot . '/forums.txt.data';
-    if (is_link($descriptor) || !is_file($descriptor) || filesize($descriptor) > 16777216) throw new RuntimeException('Forum sections not found.');
-    $publicSections = [];
-    foreach (preg_split('/\r\n|\r|\n/', (string)file_get_contents($descriptor)) as $line) {
-        $fields = explode('|', $line);
-        if (count($fields) >= 11 && ctype_digit($fields[1]) && trim($fields[10]) === '0') $publicSections[$fields[1]] = true;
-    }
-    $paths = [];
-    $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($forumRoot, FilesystemIterator::SKIP_DOTS));
-    $siteHost = preg_replace('/^www\./', '', strtolower(preg_replace('/:\d+$/', '', $siteHost)));
-    foreach ($iterator as $file) {
-        if (!$file->isFile() || $file->isLink() || $file->getSize() > 16777216 || !preg_match('/\Atopic[0-9]+\.txt\.data\z/', $file->getFilename())
-            || !isset($publicSections[basename(dirname($file->getPathname()))])) continue;
-        $text = file_get_contents($file->getPathname());
-        if (!is_string($text)) throw new RuntimeException('Cannot read a forum topic.');
-        preg_match_all('~\[img\]\s*([^\[\]<>\s]+)\s*\[/img\]|<img\s[^>]*?src\s*=\s*["\']([^"\']+)["\']~iu', $text, $matches, PREG_SET_ORDER);
-        foreach ($matches as $match) {
-            $url = html_entity_decode($match[1] !== '' ? $match[1] : $match[2], ENT_QUOTES | ENT_HTML5, 'UTF-8');
-            $parsed = parse_url($url);
-            if ($parsed === false || isset($parsed['user']) || isset($parsed['pass'])) continue;
-            $host = preg_replace('/^www\./', '', strtolower($parsed['host'] ?? ''));
-            if ($host !== '' && ($siteHost === '' || $host !== $siteHost)) continue;
-            if (isset($parsed['scheme']) && !in_array(strtolower($parsed['scheme']), ['http', 'https'], true)) continue;
-            $path = ltrim(rawurldecode($parsed['path'] ?? ''), '/');
-            if (strpos($path, '..') !== false || !preg_match('~\A(?:uploads|uploads2016|gallery|images|i/forum)/[a-zA-Z0-9_./-]+\.(?:png|jpe?g|gif|webp)\z~i', $path)) continue;
-            $paths[$path] = true;
-            if (count($paths) > 10000) throw new RuntimeException('Too many referenced images.');
-        }
-    }
-    $result = ['restored' => 0, 'existing' => 0, 'missing' => 0, 'missing_paths' => []];
-    foreach (array_keys($paths) as $path) {
-        $existing = $siteRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $path);
-        if (file_exists($existing) || is_link($existing)) { $result['existing']++; continue; }
-        $source = realpath($backupRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $path));
-        if ($source === false || strpos($source, $backupRoot . DIRECTORY_SEPARATOR) !== 0 || !is_file($source)
-            || filesize($source) > 33554432 || !function_exists('getimagesize') || @getimagesize($source) === false) {
-            $result['missing']++;
-            if (count($result['missing_paths']) < 100) $result['missing_paths'][] = $path;
-            continue;
-        }
-        $parts = explode('/', $path); $name = array_pop($parts); $directory = $siteRoot;
-        foreach ($parts as $part) {
-            $directory .= DIRECTORY_SEPARATOR . $part;
-            if (is_link($directory) || (file_exists($directory) && !is_dir($directory))) throw new RuntimeException('Unsafe image destination.');
-            if (!is_dir($directory) && !mkdir($directory, 0755) && !is_dir($directory)) throw new RuntimeException('Cannot create image directory.');
-            $real = realpath($directory);
-            if ($real === false || strpos($real, $siteRoot . DIRECTORY_SEPARATOR) !== 0) throw new RuntimeException('Unsafe image destination.');
-        }
-        $destination = $directory . DIRECTORY_SEPARATOR . $name;
-        if (file_exists($destination) || is_link($destination)) { $result['existing']++; continue; }
-        $input = fopen($source, 'rb'); $output = @fopen($destination, 'xb');
-        if (!$input || !$output) { if (is_resource($input)) fclose($input); throw new RuntimeException('Cannot restore image.'); }
-        try { if (stream_copy_to_stream($input, $output) !== filesize($source)) throw new RuntimeException('Cannot restore complete image.'); }
-        catch (Throwable $error) { fclose($input); fclose($output); @unlink($destination); throw $error; }
-        fclose($input); fclose($output); $result['restored']++;
-    }
-    return $result;
-}
-
-/** Allow restoring missing public forum images from an archive with original paths. */
-function forum_import_restore_images_zip(string $archive, string $siteHost): array
-{
-    if (!is_file($archive) || filesize($archive) > 25165824) throw new RuntimeException('Image ZIP is too large.');
-    $dataRoot = realpath(SITE_ROOT . '/data');
-    if ($dataRoot === false) throw new RuntimeException('Data directory not found.');
-    $stage = $dataRoot . '/.forum-images-' . bin2hex(random_bytes(12));
-    if (!mkdir($stage, 0700)) throw new RuntimeException('Cannot prepare image archive.');
-    $zip = new ZipArchive();
-    try {
-        if ($zip->open($archive, ZipArchive::CHECKCONS) !== true) throw new RuntimeException('Invalid image ZIP.');
-        if ($zip->numFiles > 10000) throw new RuntimeException('Too many image files.');
-        $total = 0; $seen = [];
-        for ($i = 0; $i < $zip->numFiles; $i++) {
-            $stat = $zip->statIndex($i);
-            $name = $stat['name'] ?? '';
-            if (!is_string($name) || $name === '') throw new RuntimeException('Invalid image ZIP entry.');
-            if (substr($name, -1) === '/') continue;
-            if (strpos($name, '..') !== false || !preg_match('~\A(?:uploads|uploads2016|gallery|images|i/forum)/[a-zA-Z0-9_./-]+\.(?:png|jpe?g|gif|webp)\z~i', $name)
-                || isset($seen[strtolower($name)]) || ($stat['size'] ?? -1) < 0 || $stat['size'] > 33554432
-                || ($total += $stat['size']) > 268435456) throw new RuntimeException('Unsafe image ZIP entry.');
-            $seen[strtolower($name)] = true;
-            $target = $stage . '/' . $name;
-            if (!is_dir(dirname($target)) && !mkdir(dirname($target), 0700, true) && !is_dir(dirname($target))) throw new RuntimeException('Cannot prepare image directory.');
-            $in = $zip->getStream($name); $out = @fopen($target, 'xb');
-            if (!$in || !$out) { if (is_resource($in)) fclose($in); throw new RuntimeException('Cannot read image ZIP entry.'); }
-            try { if (stream_copy_to_stream($in, $out, $stat['size'] + 1) !== $stat['size']) throw new RuntimeException('Invalid image ZIP size.'); }
-            finally { fclose($in); fclose($out); }
-        }
-        return forum_import_restore_images($stage, $siteHost);
-    } finally {
-        $zip->close();
-        forum_import_remove_stage($stage);
-    }
 }
 
 function forum_import_remove_stage(string $dir): void

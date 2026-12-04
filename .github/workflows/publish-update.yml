@@ -128,10 +128,22 @@ jobs:
             cp "$assets/php-site.zip" "$assets/php-site.zip.sig" "full/$tag/"
             cp "$assets/php-site-update.zip" "$assets/marketplace.zip" "$assets/marketplace.zip.sig" "updates/$tag/"
             cp "$assets/forum.zip" "$assets/forum.zip.sig" "updates/$tag/"
-            jq --arg tag "$tag" '{version: .version, tag: $tag}' forum/release.json > updates/forum-latest.json
+            jq --arg tag "$tag" '{version: .version, tag: $tag, notes: (.notes // "")}' forum/release.json > updates/forum-latest.json
             git add -- updates/forum-latest.json
-            jq '{version: .shopVersion, tag: ("v" + .version), notes: (.notes // "")}' updates/release.json > updates/shop-latest.json
-            git add -- "full/$tag" "updates/$tag" updates/shop-latest.json
+            jq '{version: .shopVersion, tag: ("v" + .version), notes: (.shopNotes // "")}' updates/release.json > updates/shop-latest.json
+            mkdir -p updates/history
+            for component in engine forum shop; do
+              case "$component" in
+                engine) history_version=$(jq -r '.version' updates/release.json); history_notes=$(jq -r '.notes // ""' updates/release.json) ;;
+                forum) history_version=$(jq -r '.version' forum/release.json); history_notes=$(jq -r '.notes // ""' forum/release.json) ;;
+                shop) history_version=$(jq -r '.shopVersion' updates/release.json); history_notes=$(jq -r '.shopNotes // ""' updates/release.json) ;;
+              esac
+              history_file="updates/history/$component.json"
+              [[ -f "$history_file" ]] || printf '[]\n' > "$history_file"
+              jq --arg v "$history_version" --arg notes "$history_notes" --arg date "$(date -u +%F)" 'if any(.[]; .version == $v) then . else [{version:$v,date:$date,notes:$notes}] + . end' "$history_file" > "$history_file.tmp"
+              mv "$history_file.tmp" "$history_file"
+            done
+            git add -- "full/$tag" "updates/$tag" updates/shop-latest.json updates/history
           fi
           if [[ -d "$assets/integrations" ]]; then
             mkdir -p marketplace-integrations
@@ -204,4 +216,5 @@ jobs:
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse HEAD)" --latest \
               --title "Eurowebcart CMS Lite $CMS_RELEASE_VERSION" --notes-file "$assets/release-notes.txt" "${release_assets[@]}"
           fi
+
 

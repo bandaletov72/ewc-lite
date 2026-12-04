@@ -39,7 +39,7 @@ if not all(re.fullmatch(r'\d+\.\d+\.\d+', value) for value in [version, shop_ver
 
 module_pattern = re.compile(r'admin/shop/(?:\.htaccess|[a-z][a-z0-9-]*\.(?:php|css))')
 engine_pattern = re.compile(
-    r'(?:app|admin)/[a-z][a-z0-9_-]*\.php|templates/(?:(?:components|iblock)/)?[a-z][a-z0-9_-]*\.php'
+    r'(?:app/(?:extensions/)?|admin/)[a-z][a-z0-9_-]*\.php|templates/(?:(?:components|iblock)/)?[a-z][a-z0-9_-]*\.php'
     r'|templates/(?:css/site\.css|js/(?:site|admin)\.js)|router\.php|update\.php|\.htaccess'
 )
 docs_pattern = re.compile(r'docs/(?:legacy-[a-z-]+\.md|content-api\.md|dezinfektori\.md|marketplace\.md|admin-faq(?:\.en)?\.md|help/(?:[a-z]{2}/)?[A-Za-z0-9-]+\.md)|admin/languages/zh\.php|README\.md')
@@ -88,3 +88,4 @@ if presets.is_file():
             write(addon, 'integration.json', json_bytes({'id': addon_id, **module}))
         catalog[addon_id] = {'driver': driver, 'version': addon_version}
     (target / 'integrations/catalog.json').write_bytes(json_bytes({'schema': 1, 'modules': catalog}))
+

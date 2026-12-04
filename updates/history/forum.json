@@ -1,0 +1,97 @@
+[
+  {
+    "version": "1.0.18",
+    "date": "2026-12-04",
+    "notes": "Гостевые ответы, антиспам и оформление форума."
+  },
+  {
+    "version": "1.0.17",
+    "date": "2026-12-04",
+    "notes": "Оценки в ответах и поддержка старых эмодзи."
+  },
+  {
+    "version": "1.0.16",
+    "date": "2026-12-04",
+    "notes": "Компактный поиск форума."
+  },
+  {
+    "version": "1.0.15",
+    "date": "2026-12-04",
+    "notes": "Компактный поиск форума."
+  },
+  {
+    "version": "1.0.14",
+    "date": "2026-12-04",
+    "notes": "Редактирование сообщений и переход в кабинет."
+  },
+  {
+    "version": "1.0.13",
+    "date": "2026-12-04",
+    "notes": "Карточки тем, форма ответа и блоки кода."
+  },
+  {
+    "version": "1.0.12",
+    "date": "2026-12-04",
+    "notes": "Индексированный поиск по форуму."
+  },
+  {
+    "version": "1.0.11",
+    "date": "2026-12-04",
+    "notes": "Аватары, подписи и карточки тем."
+  },
+  {
+    "version": "1.0.10",
+    "date": "2026-12-04",
+    "notes": "Support SVG branding and improve forum controls"
+  },
+  {
+    "version": "1.0.9",
+    "date": "2026-12-04",
+    "notes": "Improve forum moderation, code blocks and legacy redirects"
+  },
+  {
+    "version": "1.0.8",
+    "date": "2026-12-04",
+    "notes": "Add scoped forum moderation and account controls"
+  },
+  {
+    "version": "1.0.7",
+    "date": "2026-12-04",
+    "notes": "Restore legacy redirects and improve forum readability"
+  },
+  {
+    "version": "1.0.6",
+    "date": "2026-12-04",
+    "notes": "Improve forum composer and section permissions"
+  },
+  {
+    "version": "1.0.5",
+    "date": "2026-12-04",
+    "notes": "Allow administrators to create forum topics"
+  },
+  {
+    "version": "1.0.4",
+    "date": "2026-12-04",
+    "notes": "Prepare EWC 1.6.132 and forum 1.0.4"
+  },
+  {
+    "version": "1.0.3",
+    "date": "2026-12-04",
+    "notes": "Recover missing forum images from ZIP archives"
+  },
+  {
+    "version": "1.0.2",
+    "date": "2026-12-04",
+    "notes": "Restore legacy forum images without overwriting existing files"
+  },
+  {
+    "version": "1.0.1",
+    "date": "2026-12-04",
+    "notes": "Improve forum sign-in and migrated discussion display"
+  },
+  {
+    "version": "1.0.0",
+    "date": "2026-12-04",
+    "notes": "Add optional legacy forum module and signed distribution"
+  }
+]

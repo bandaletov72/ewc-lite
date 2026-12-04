@@ -34,6 +34,22 @@ if ($admin) {
     }
 }
 if (!$user || !is_string($token) || $token === '' || !hash_equals($token, $input('csrf'))) { http_response_code(403); exit; }
+if ($input('poll_vote') !== '') {
+    try {
+        if ($input('moderation') !== '' || !preg_match('/\A[0-9]{1,3}\z/', $input('poll_choice'))) throw new RuntimeException('Invalid vote.');
+        $section = $input('section'); $topic = $input('topic'); $post = $input('post');
+        forum_module_poll_vote($section, $topic, $post, $input('poll_vote'), (int)$input('poll_choice'), $user);
+        $return = $input('return');
+        if (!preg_match('~\A/[A-Za-z0-9_/-]*\z~', $return) || strpos($return, '//') !== false) $return = site_url($base);
+        $page = max(1, min(1000000, (int)$input('forum_page')));
+        session_write_close();
+        header('Location: ' . $return . '?forum_section=' . rawurlencode($section) . '&forum_topic=' . rawurlencode($topic) . '&forum_page=' . $page . '#forum-post-' . rawurlencode($post), true, 303);
+    } catch (RuntimeException $error) {
+        session_write_close(); http_response_code(403); header('Content-Type: text/plain; charset=UTF-8');
+        echo site_region_settings()['public'] === 'ru' ? 'Не удалось проголосовать. Обновите страницу и проверьте права.' : 'Could not vote. Reload and check your permissions.';
+    }
+    exit;
+}
 if ($input('moderation') === '') {
     require_once SITE_ROOT . '/app/spam.php';
     $rules = site_spam_rules();
@@ -41,6 +57,18 @@ if ($input('moderation') === '') {
     if (site_spam_request_blocked($ip, (string)($_SERVER['HTTP_USER_AGENT'] ?? ''), $rules)) { http_response_code(403); exit; }
     foreach ($rules['words'] as $word) {
         if ($word !== '' && preg_match('~(?<![\p{L}\p{N}_])' . preg_quote($word, '~') . '(?![\p{L}\p{N}_])~iu', $input('message'))) { http_response_code(403); exit; }
+    }
+    $captcha = site_global_captcha();
+    if (!empty($captcha['enabled'])) {
+        try {
+            if (!site_verify_captcha($captcha, $_POST['g-recaptcha-response'] ?? '', site_host())) {
+                session_write_close(); http_response_code(422); header('Content-Type: text/plain; charset=UTF-8');
+                exit(site_region_settings()['public'] === 'ru' ? 'Подтвердите, что вы не робот.' : 'Please verify that you are not a robot.');
+            }
+        } catch (RuntimeException $error) {
+            session_write_close(); http_response_code(503); header('Content-Type: text/plain; charset=UTF-8');
+            exit(site_region_settings()['public'] === 'ru' ? 'Не удалось проверить CAPTCHA. Попробуйте позже.' : 'Could not verify CAPTCHA. Please try again later.');
+        }
     }
 }
 if (!empty($user['guest'])) {
