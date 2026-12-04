@@ -205,7 +205,7 @@ function forum_module_post(string $section, string $topic, string $title, string
         for ($i = 3; $i < count($legacyLines); $i += 5) if (ctype_digit(trim($legacyLines[$i]))) $legacy[trim($legacyLines[$i])] = true;
         $post = ['author' => (string)($user['name'] ?? ''), 'time' => time(), 'message' => trim($message), 'admin'=>!empty($user['forum_admin'])];
         if ($topic === '') {
-            if (!$sections[$section]['create'] || trim($title) === '' || count($data['topics']) >= 2000) throw new RuntimeException('Cannot create a topic.');
+            if ((!$sections[$section]['create'] && empty($user['forum_admin'])) || trim($title) === '' || count($data['topics']) >= 2000) throw new RuntimeException('Cannot create a topic.');
             do { $topic = (string)random_int(1000000000, 1999999999); }
             while (isset($legacy[$topic]) || isset($data['topics'][$topic]));
             $data['topics'][$topic] = ['title' => trim($title), 'posts' => [$post]];
@@ -254,7 +254,8 @@ function forum_module_form(string $section, string $topic, string $base, string 
 {
     $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
     if (!is_string($path) || !preg_match('~\A/[A-Za-z0-9_/-]*\z~', $path) || strpos($path, '//') !== false) $path = '/';
-    return '<form method="post" action="' . site_escape(site_url($base, 'app/forum-route.php')) . '" class="form-stack">'
+    return '<form' . ($topic === '' ? ' id="forum-new-topic"' : '') . ' method="post" action="' . site_escape(site_url($base, 'app/forum-route.php')) . '" class="form-stack">'
+        . ($topic === '' ? '<h2>' . ($ru ? 'Новая тема' : 'New topic') . '</h2>' : '')
         . '<input type="hidden" name="csrf" value="' . site_escape($token) . '">'
         . '<input type="hidden" name="section" value="' . site_escape($section) . '">'
         . '<input type="hidden" name="topic" value="' . site_escape($topic) . '">'
@@ -402,6 +403,9 @@ function forum_module_render(string $argument, array $context): string
         . ($topic !== '' ? '<a href="?forum_section=' . rawurlencode($section) . '">' . site_escape($sections[$section]['title']) . '</a>' : site_escape($sections[$section]['title'])) . '</nav>';
     $lines = preg_split('/\r\n|\r|\n/', rtrim(forum_module_read('data/' . $section . '/topics.txt'), "\r\n"));
     if ($topic === '') {
+        $session = forum_module_public_user($context['base'] ?? '');
+        $canCreate = empty($sections[$section]['private']) && ($sections[$section]['create'] || !empty($session['user']['forum_admin']));
+        if ($canCreate && $session) $out .= '<div><a class="button button-primary" href="#forum-new-topic">' . ($ru ? 'Новая тема' : 'New topic') . '</a></div>';
         $topics = [];
         $newTopics = is_array($newData['topics'] ?? null) ? array_reverse($newData['topics'], true) : [];
         foreach ($newTopics as $id => $item) {
@@ -430,8 +434,7 @@ function forum_module_render(string $argument, array $context): string
             $out .= forum_module_pagination((int)$item['count'], 1, 'forum_section=' . rawurlencode($section) . '&amp;forum_topic=' . rawurlencode($item['id']), $settings['posts_per_page'], true) . '</article>';
         }
         $out .= forum_module_pagination($total, $page, 'forum_section=' . rawurlencode($section), $perPage);
-        $session = forum_module_public_user($context['base'] ?? '');
-        if ($sections[$section]['create']) $out .= $session ? forum_module_form($section, '', $context['base'] ?? '', $session['token'], $ru) : forum_module_login_prompt($context['base'] ?? '', $ru);
+        if ($canCreate) $out .= $session ? forum_module_form($section, '', $context['base'] ?? '', $session['token'], $ru) : forum_module_login_prompt($context['base'] ?? '', $ru);
         return $out . '</div>';
     }
     $listed = false;
