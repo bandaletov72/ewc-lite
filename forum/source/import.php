@@ -69,13 +69,17 @@ function forum_import_restore_images(string $backupRoot, string $siteHost): arra
             if (count($paths) > 10000) throw new RuntimeException('Too many referenced images.');
         }
     }
-    $result = ['restored' => 0, 'existing' => 0, 'missing' => 0];
+    $result = ['restored' => 0, 'existing' => 0, 'missing' => 0, 'missing_paths' => []];
     foreach (array_keys($paths) as $path) {
         $existing = $siteRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $path);
         if (file_exists($existing) || is_link($existing)) { $result['existing']++; continue; }
         $source = realpath($backupRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $path));
         if ($source === false || strpos($source, $backupRoot . DIRECTORY_SEPARATOR) !== 0 || !is_file($source)
-            || filesize($source) > 33554432 || !function_exists('getimagesize') || @getimagesize($source) === false) { $result['missing']++; continue; }
+            || filesize($source) > 33554432 || !function_exists('getimagesize') || @getimagesize($source) === false) {
+            $result['missing']++;
+            if (count($result['missing_paths']) < 100) $result['missing_paths'][] = $path;
+            continue;
+        }
         $parts = explode('/', $path); $name = array_pop($parts); $directory = $siteRoot;
         foreach ($parts as $part) {
             $directory .= DIRECTORY_SEPARATOR . $part;
@@ -93,6 +97,42 @@ function forum_import_restore_images(string $backupRoot, string $siteHost): arra
         fclose($input); fclose($output); $result['restored']++;
     }
     return $result;
+}
+
+/** Allow restoring missing public forum images from an archive with original paths. */
+function forum_import_restore_images_zip(string $archive, string $siteHost): array
+{
+    if (!is_file($archive) || filesize($archive) > 25165824) throw new RuntimeException('Image ZIP is too large.');
+    $dataRoot = realpath(SITE_ROOT . '/data');
+    if ($dataRoot === false) throw new RuntimeException('Data directory not found.');
+    $stage = $dataRoot . '/.forum-images-' . bin2hex(random_bytes(12));
+    if (!mkdir($stage, 0700)) throw new RuntimeException('Cannot prepare image archive.');
+    $zip = new ZipArchive();
+    try {
+        if ($zip->open($archive, ZipArchive::CHECKCONS) !== true) throw new RuntimeException('Invalid image ZIP.');
+        if ($zip->numFiles > 10000) throw new RuntimeException('Too many image files.');
+        $total = 0; $seen = [];
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $stat = $zip->statIndex($i);
+            $name = $stat['name'] ?? '';
+            if (!is_string($name) || $name === '') throw new RuntimeException('Invalid image ZIP entry.');
+            if (substr($name, -1) === '/') continue;
+            if (strpos($name, '..') !== false || !preg_match('~\A(?:uploads|uploads2016|gallery|images|i/forum)/[a-zA-Z0-9_./-]+\.(?:png|jpe?g|gif|webp)\z~i', $name)
+                || isset($seen[strtolower($name)]) || ($stat['size'] ?? -1) < 0 || $stat['size'] > 33554432
+                || ($total += $stat['size']) > 268435456) throw new RuntimeException('Unsafe image ZIP entry.');
+            $seen[strtolower($name)] = true;
+            $target = $stage . '/' . $name;
+            if (!is_dir(dirname($target)) && !mkdir(dirname($target), 0700, true) && !is_dir(dirname($target))) throw new RuntimeException('Cannot prepare image directory.');
+            $in = $zip->getStream($name); $out = @fopen($target, 'xb');
+            if (!$in || !$out) { if (is_resource($in)) fclose($in); throw new RuntimeException('Cannot read image ZIP entry.'); }
+            try { if (stream_copy_to_stream($in, $out, $stat['size'] + 1) !== $stat['size']) throw new RuntimeException('Invalid image ZIP size.'); }
+            finally { fclose($in); fclose($out); }
+        }
+        return forum_import_restore_images($stage, $siteHost);
+    } finally {
+        $zip->close();
+        forum_import_remove_stage($stage);
+    }
 }
 
 function forum_import_remove_stage(string $dir): void

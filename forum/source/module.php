@@ -20,6 +20,15 @@ function forum_module_text(string $text): string
     return nl2br(site_escape(html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8')), false);
 }
 
+function forum_module_bbcode_link(string $raw, string $label): string
+{
+    $url = trim(html_entity_decode($raw, ENT_QUOTES | ENT_HTML5, 'UTF-8'), " \t\r\n\"'");
+    if (preg_match('~\A(?:https?://[^\s<>"\']+|/(?!/)[^\s<>"\']*|[A-Za-z0-9_][A-Za-z0-9_./?=&%#-]*)\z~i', $url)) {
+        return '<a href="' . site_escape($url) . '" rel="nofollow noopener noreferrer">' . $label . '</a>';
+    }
+    return $label;
+}
+
 /** Render only the historical BBCode that can be represented safely. */
 function forum_module_bbcode(string $html): string
 {
@@ -49,6 +58,15 @@ function forum_module_bbcode(string $html): string
         foreach (['b' => 'strong', 'i' => 'em', 'u' => 'u'] as $old => $tag) {
             $part = preg_replace('~\[' . $old . '\](.*?)\[/' . $old . '\]~isu', '<' . $tag . '>$1</' . $tag . '>', $part) ?? $part;
         }
+        $part = preg_replace_callback('~\[a\s+href=([^\]]+)\](.*?)\[/a\]~isu', static function (array $m): string {
+            return forum_module_bbcode_link($m[1], $m[2]);
+        }, $part) ?? $part;
+        $part = preg_replace_callback('~\[url=([^\]]+)\](.*?)\[/url\]~isu', static function (array $m): string {
+            return forum_module_bbcode_link($m[1], $m[2]);
+        }, $part) ?? $part;
+        $part = preg_replace_callback('~\[url\]([^\[\]<>]+)\[/url\]~iu', static function (array $m): string {
+            return forum_module_bbcode_link($m[1], $m[1]);
+        }, $part) ?? $part;
         $parts[$index] = preg_replace_callback('~\[quote(?:=([^\]\r\n]{0,160}))?\](.*?)\[/quote\]~isu', static function (array $match): string {
             $author = trim($match[1] ?? '');
             return '<blockquote>' . ($author !== '' ? '<strong>' . $author . '</strong><br>' : '') . $match[2] . '</blockquote>';
