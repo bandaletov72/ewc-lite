@@ -24,13 +24,13 @@ function forum_module_bbcode_link(string $raw, string $label): string
 {
     $url = trim(html_entity_decode($raw, ENT_QUOTES | ENT_HTML5, 'UTF-8'), " \t\r\n\"'");
     if (preg_match('~\A(?:https?://[^\s<>"\']+|/(?!/)[^\s<>"\']*|[A-Za-z0-9_][A-Za-z0-9_./?=&%#-]*)\z~i', $url)) {
-        return '<a href="' . site_escape($url) . '" rel="nofollow noopener noreferrer">' . $label . '</a>';
+        return '<a href="' . str_replace(['[', ']'], ['&#91;', '&#93;'], site_escape($url)) . '" rel="nofollow noopener noreferrer">' . $label . '</a>';
     }
     return $label;
 }
 
 /** Render only the historical BBCode that can be represented safely. */
-function forum_module_bbcode(string $html): string
+function forum_module_bbcode(string $html, string $base = ''): string
 {
     $parts = preg_split('~(\[code\].*?\[/code\])~isu', $html, -1, PREG_SPLIT_DELIM_CAPTURE);
     if (!is_array($parts)) return $html;
@@ -49,13 +49,14 @@ function forum_module_bbcode(string $html): string
             $siteHost = strtolower(preg_replace('/:\d+$/', '', $_SERVER['HTTP_HOST'] ?? ''));
             $sameHost = $host !== '' && preg_replace('/^www\./', '', $host) === preg_replace('/^www\./', '', $siteHost);
             if ($sameHost && in_array($scheme, ['http', 'https'], true)) $url = ($parsed['path'] ?? '/') . (isset($parsed['query']) ? '?' . $parsed['query'] : '');
+            elseif ($host !== '' && $scheme === 'http') $url = 'https://' . substr($url, 7);
             elseif ($host !== '' && $scheme !== 'https') return site_escape($m[0]);
             elseif ($host === '' && ($scheme !== '' || substr($url, 0, 2) === '//')) return site_escape($m[0]);
             if ($host === '' && substr($url, 0, 1) !== '/') $url = '/' . $url;
             if (strpos(rawurldecode($url), '..') !== false || !preg_match('~\.(?:png|jpe?g|gif|webp)(?:\?[^#]*)?(?:\#.*)?$~i', $url)) return site_escape($m[0]);
             return '<img src="' . site_escape($url) . '" alt="" loading="lazy" style="max-width:100%;height:auto">';
         }, $part) ?? $part;
-        foreach (['b' => 'strong', 'i' => 'em', 'u' => 'u'] as $old => $tag) {
+        foreach (['b' => 'strong', 'i' => 'em', 'u' => 'u', 'sup' => 'sup', 'q' => 'blockquote'] as $old => $tag) {
             $part = preg_replace('~\[' . $old . '\](.*?)\[/' . $old . '\]~isu', '<' . $tag . '>$1</' . $tag . '>', $part) ?? $part;
         }
         $part = preg_replace_callback('~\[a\s+href=([^\]]+)\](.*?)\[/a\]~isu', static function (array $m): string {
@@ -67,6 +68,20 @@ function forum_module_bbcode(string $html): string
         $part = preg_replace_callback('~\[url\]([^\[\]<>]+)\[/url\]~iu', static function (array $m): string {
             return forum_module_bbcode_link($m[1], $m[1]);
         }, $part) ?? $part;
+        if (is_file(SITE_ROOT . '/app/forum-smileys.php')) {
+            require_once SITE_ROOT . '/app/forum-smileys.php';
+            $smileys = forum_smiley_map();
+            $fragments = preg_split('~(<[^>]*>)~', $part, -1, PREG_SPLIT_DELIM_CAPTURE);
+            foreach ($fragments ?: [] as $fragmentIndex => $fragment) {
+                if (isset($fragment[0]) && $fragment[0] === '<') continue;
+                $fragments[$fragmentIndex] = preg_replace_callback('~#([A-Za-z0-9_]{1,48})#~', static function (array $m) use ($smileys, $base): string {
+                $name = strtolower($m[1]);
+                if (!isset($smileys[$name])) return $m[0];
+                return '<img src="' . site_escape(site_url($base, 'app/forum-route.php') . '?smiley=' . rawurlencode($name)) . '" alt="' . site_escape($m[0]) . '" title="' . site_escape($m[0]) . '" style="display:inline-block;width:1.6em;height:1.6em;vertical-align:middle">';
+                }, $fragment) ?? $fragment;
+            }
+            if (is_array($fragments)) $part = implode('', $fragments);
+        }
         $parts[$index] = preg_replace_callback('~\[quote(?:=([^\]\r\n]{0,160}))?\](.*?)\[/quote\]~isu', static function (array $match): string {
             $author = trim($match[1] ?? '');
             return '<blockquote>' . ($author !== '' ? '<strong>' . $author . '</strong><br>' : '') . $match[2] . '</blockquote>';
@@ -75,9 +90,9 @@ function forum_module_bbcode(string $html): string
     return implode('', $parts);
 }
 
-function forum_module_message(string $text): string
+function forum_module_message(string $text, string $base = ''): string
 {
-    if (!class_exists('DOMDocument')) return forum_module_bbcode(forum_module_text($text));
+    if (!class_exists('DOMDocument')) return forum_module_bbcode(forum_module_text($text), $base);
     $dom = new DOMDocument();
     $previous = libxml_use_internal_errors(true);
     try {
@@ -95,7 +110,7 @@ function forum_module_message(string $text): string
             if ($tag === 'a') {
                 $href = trim($node->getAttribute('href'));
                 if (preg_match('~\A(?:https?://[^\s<>"\']+|/(?!/)[^\s<>"\']*)\z~i', $href))
-                    return '<a href="' . site_escape($href) . '" rel="nofollow noopener noreferrer">' . $content . '</a>';
+                    return '<a href="' . str_replace(['[', ']'], ['&#91;', '&#93;'], site_escape($href)) . '" rel="nofollow noopener noreferrer">' . $content . '</a>';
                 return $content;
             }
             if ($tag === 'img') {
@@ -109,7 +124,7 @@ function forum_module_message(string $text): string
         };
         $result = '';
         foreach ($container->childNodes as $child) $result .= $render($child);
-        return forum_module_bbcode($result);
+        return forum_module_bbcode($result, $base);
     } finally {
         libxml_clear_errors();
         libxml_use_internal_errors($previous);
@@ -124,7 +139,8 @@ function forum_module_sections(bool $admin = false): array
         if (count($fields) < 11 || !ctype_digit($fields[1]) || !in_array(trim($fields[10]), ['0','1'], true)) continue;
         $private = trim($fields[10]) === '1';
         if ($private && !$admin) continue;
-        $sections[$fields[1]] = ['title' => $fields[2], 'description' => $fields[3], 'create' => !$private && trim($fields[8]) === '1', 'private'=>$private];
+        $sections[$fields[1]] = ['title' => $fields[2], 'description' => $fields[3], 'create' => !$private && trim($fields[8]) === '1', 'private'=>$private,
+            'icon' => trim($fields[9]), 'moderators'=>array_filter(array_map('trim', explode(',', $fields[4])))];
     }
     if (!$sections && !is_file(SITE_ROOT . '/data/.legacy-forum/data/forums.txt.data')) {
         $sections['1'] = ['title' => 'Forum', 'description' => '', 'create' => true];
@@ -136,6 +152,20 @@ function forum_module_new_data(string $section): array
 {
     if (!preg_match('/\A[0-9]{1,10}\z/', $section)) return [];
     return site_read_record(SITE_ROOT . '/data/.forum-section-' . $section . '.php', 8388608);
+}
+
+function forum_module_settings(): array
+{
+    $legacyLimit = 20;
+    $legacy = SITE_ROOT . '/data/.legacy-forum/index.php.data';
+    if (!is_link($legacy) && is_file($legacy) && filesize($legacy) <= 2097152) {
+        $source = file_get_contents($legacy);
+        if (is_string($source) && preg_match('/\$forum_perpage\s*=\s*([0-9]{1,3})\s*;/', $source, $match)) $legacyLimit = max(1, min(100, (int)$match[1]));
+    }
+    $saved = site_read_record(SITE_ROOT . '/data/.forum-settings.php', 32768);
+    return ['topics_per_page'=>max(1, min(100, (int)($saved['topics_per_page'] ?? $legacyLimit))),
+        'posts_per_page'=>max(1, min(100, (int)($saved['posts_per_page'] ?? $legacyLimit))),
+        'reviews_section'=>max(0, min(999999999, (int)($saved['reviews_section'] ?? 3)))];
 }
 
 function forum_module_is_closed(string $section, string $topic): bool
@@ -152,7 +182,7 @@ function forum_module_last_page(string $section, string $topic): int
     $legacy = $record === '' ? 0 : intdiv(max(0, count($lines) - 1), 3);
     $data = forum_module_new_data($section);
     $added = $data['topics'][$topic]['posts'] ?? $data['replies'][$topic] ?? [];
-    return max(1, (int)ceil(($legacy + (is_array($added) ? count($added) : 0)) / 25));
+    return max(1, (int)ceil(($legacy + (is_array($added) ? count($added) : 0)) / forum_module_settings()['posts_per_page']));
 }
 
 function forum_module_post(string $section, string $topic, string $title, string $message, array $user): string
@@ -173,7 +203,7 @@ function forum_module_post(string $section, string $topic, string $title, string
         $legacyLines = preg_split('/\r\n|\r|\n/', rtrim(forum_module_read('data/' . $section . '/topics.txt'), "\r\n"));
         $legacy = [];
         for ($i = 3; $i < count($legacyLines); $i += 5) if (ctype_digit(trim($legacyLines[$i]))) $legacy[trim($legacyLines[$i])] = true;
-        $post = ['author' => (string)($user['name'] ?? ''), 'time' => time(), 'message' => trim($message)];
+        $post = ['author' => (string)($user['name'] ?? ''), 'time' => time(), 'message' => trim($message), 'admin'=>!empty($user['forum_admin'])];
         if ($topic === '') {
             if (!$sections[$section]['create'] || trim($title) === '' || count($data['topics']) >= 2000) throw new RuntimeException('Cannot create a topic.');
             do { $topic = (string)random_int(1000000000, 1999999999); }
@@ -192,12 +222,30 @@ function forum_module_post(string $section, string $topic, string $title, string
     } finally { fclose($lock); }
 }
 
+function forum_module_start_public_session(string $base): bool
+{
+    if (session_status() === PHP_SESSION_ACTIVE) return false;
+    $name = site_public_session_name();
+    $cookie = $_COOKIE[$name] ?? '';
+    session_name($name);
+    session_id(is_string($cookie) && preg_match('/\A[A-Za-z0-9,-]{16,128}\z/', $cookie) ? $cookie : '');
+    return site_public_session($base);
+}
+
 function forum_module_public_user(string $base): array
 {
-    if (session_status() === PHP_SESSION_ACTIVE || !site_public_session($base)) return [];
+    if (session_status() === PHP_SESSION_ACTIVE) return [];
+    $admin = site_editor_session($base);
+    if (!forum_module_start_public_session($base)) return [];
     require_once SITE_ROOT . '/app/users.php';
     $user = site_account_current();
-    $token = $user ? site_account_token() : '';
+    if ($admin) {
+        if (!is_string($_SESSION['forumAdminCsrf'] ?? null)) $_SESSION['forumAdminCsrf'] = bin2hex(random_bytes(32));
+        $user = ['id'=>'site-admin', 'name'=>site_region_settings()['public'] === 'ru' ? 'Администратор' : 'Administrator', 'enabled'=>true, 'forum_admin'=>true];
+        $token = $_SESSION['forumAdminCsrf'];
+    } else {
+        $token = $user ? site_account_token() : '';
+    }
     session_write_close();
     return $user ? ['user' => $user, 'token' => $token] : [];
 }
@@ -222,14 +270,104 @@ function forum_module_login_prompt(string $base, bool $ru): string
         . ($ru ? 'Войдите, чтобы написать на форуме' : 'Sign in to post on the forum') . '</a></p>';
 }
 
-function forum_module_pagination(int $total, int $page, string $query): string
+function forum_module_stars(int $rating): string
 {
-    $pages = max(1, (int)ceil($total / 25));
+    $rating = max(0, min(5, $rating));
+    if (!$rating) return '';
+    return '<span style="color:#e4a338;white-space:nowrap;margin-inline-start:.5rem" aria-label="' . $rating . '/5">' . str_repeat('★', $rating) . str_repeat('☆', 5 - $rating) . '</span>';
+}
+
+function forum_module_last_post(string $section, string $topic, array $added): array
+{
+    if ($added) {
+        $last = end($added);
+        if (is_array($last)) return ['author'=>(string)($last['author'] ?? ''), 'time'=>(int)($last['time'] ?? 0)];
+    }
+    $record = forum_module_read('data/' . $section . '/topic' . $topic . '.txt');
+    if ($record === '') return [];
+    $lines = preg_split('/\r\n|\r|\n/', rtrim($record, "\r\n"));
+    if (!is_array($lines) || count($lines) < 4) return [];
+    $fields = explode('|', $lines[count($lines) - 2]);
+    $time = trim($lines[count($lines) - 3]);
+    return ['author'=>($fields[2] ?? '') !== '' ? $fields[2] : ($fields[0] ?? ''), 'time'=>ctype_digit($time) ? (int)$time : 0];
+}
+
+function forum_module_section_summary(string $section): array
+{
+    $lines = preg_split('/\r\n|\r|\n/', rtrim(forum_module_read('data/' . $section . '/topics.txt'), "\r\n"));
+    $data = forum_module_new_data($section); $topics = 0; $posts = 0; $lastTime = 0; $last = []; $lastId = ''; $lastAdded = [];
+    for ($i = 0; $i + 4 < count($lines); $i += 5) {
+        $id = trim($lines[$i + 3]); if (!ctype_digit($id)) continue;
+        $added = $data['replies'][$id] ?? []; $added = is_array($added) ? $added : [];
+        $topics++; $posts += max(0, (int)$lines[$i + 4]) + 1 + count($added);
+        $time = ctype_digit(trim($lines[$i])) ? (int)$lines[$i] : 0;
+        if ($added) { $candidate = end($added); if (is_array($candidate)) $time = max($time, (int)($candidate['time'] ?? 0)); }
+        if ($time >= $lastTime) { $lastTime = $time; $lastId = $id; $lastAdded = $added; }
+    }
+    if ($lastId !== '') $last = forum_module_last_post($section, $lastId, $lastAdded);
+    foreach ((is_array($data['topics'] ?? null) ? $data['topics'] : []) as $id => $topic) {
+        if (!ctype_digit((string)$id) || !is_array($topic)) continue;
+        $added = is_array($topic['posts'] ?? null) ? $topic['posts'] : [];
+        $topics++; $posts += count($added); $candidate = $added ? end($added) : [];
+        if (is_array($candidate) && (int)($candidate['time'] ?? 0) >= $lastTime) { $last = $candidate; $lastTime = (int)($candidate['time'] ?? 0); }
+    }
+    return ['topics'=>$topics, 'posts'=>$posts, 'last'=>$last];
+}
+
+function forum_module_author_status(string $login, array $section): string
+{
+    if ($login === '') return '';
+    static $statuses = null;
+    if ($statuses === null) {
+        $statuses = [];
+        try {
+            require_once SITE_ROOT . '/app/users.php';
+            foreach (site_accounts() as $account) {
+                $name = strtolower((string)($account['legacy_login'] ?? ''));
+                $status = strtoupper((string)($account['legacy_status'] ?? ''));
+                if ($name !== '' && in_array($status, ['ADMIN', 'MODER'], true)) $statuses[$name] = $status;
+            }
+            require_once SITE_ROOT . '/admin/access.php';
+            $auth = admin_auth_state();
+            if (is_string($auth['user'] ?? null)) $statuses[strtolower($auth['user'])] = 'ADMIN';
+        } catch (Throwable $error) { /* Forum remains readable if accounts are unavailable. */ }
+    }
+    $status = $statuses[strtolower($login)] ?? '';
+    if ($status === '' && in_array($login, $section['moderators'] ?? [], true)) $status = 'MODER';
+    if ($status === '') return '';
+    $ru = site_region_settings()['public'] === 'ru';
+    return $status === 'ADMIN' ? ($ru ? 'Администратор' : 'Administrator') : ($ru ? 'Модератор' : 'Moderator');
+}
+
+function forum_module_signature(string $login, string $base): string
+{
+    if (!preg_match('/\A[A-Za-z0-9_.-]{1,64}\z/', $login)) return '';
+    $hash = md5($login); $root = realpath(SITE_ROOT . '/data/.legacy-forum');
+    $file = SITE_ROOT . '/data/.legacy-forum/forumstat/users/' . substr($hash, 0, 3) . '/a_' . $hash . '.txt.data';
+    if ($root === false || is_link($file) || !is_file($file) || filesize($file) > 262144) return '';
+    $real = realpath($file); if ($real === false || strpos($real, $root . DIRECTORY_SEPARATOR) !== 0) return '';
+    $lines = preg_split('/\r\n|\r|\n/', (string)file_get_contents($real));
+    $signature = trim((string)($lines[3] ?? ''));
+    return $signature === '' ? '' : '<footer style="margin-top:1rem;padding-top:.7rem;border-top:1px solid var(--line);color:var(--muted);font-size:.9em">' . forum_module_message($signature, $base) . '</footer>';
+}
+
+function forum_module_pagination(int $total, int $page, string $query, int $perPage = 20, bool $topicList = false): string
+{
+    $pages = max(1, (int)ceil($total / max(1, $perPage)));
     if ($pages === 1) return '';
-    $out = '<nav aria-label="Pages" style="display:flex;gap:.5rem;flex-wrap:wrap">';
-    if ($page > 1) $out .= '<a href="?' . $query . '&amp;forum_page=' . ($page - 1) . '">←</a>';
-    $out .= '<span>' . $page . ' / ' . $pages . '</span>';
-    if ($page < $pages) $out .= '<a href="?' . $query . '&amp;forum_page=' . ($page + 1) . '">→</a>';
+    $out = '<nav aria-label="Pages" style="display:flex;gap:.32rem;align-items:center;flex-wrap:wrap;font-size:.9em">';
+    if (!$topicList && $page > 1) $out .= '<a href="?' . $query . '&amp;forum_page=' . ($page - 1) . '">←</a>';
+    $visible = [];
+    for ($i = 1; $i <= min(9, $pages); $i++) $visible[$i] = true;
+    for ($i = max(1, $page - 1); $i <= min($pages, $page + 1); $i++) $visible[$i] = true;
+    for ($i = max(1, $pages - 2); $i <= $pages; $i++) $visible[$i] = true;
+    ksort($visible); $previous = 0;
+    foreach ($visible as $number => $_) {
+        if ($previous && $number > $previous + 1) $out .= '<span aria-hidden="true">…</span>';
+        $out .= !$topicList && $number === $page ? '<strong aria-current="page">' . $number . '</strong>' : '<a href="?' . $query . '&amp;forum_page=' . $number . '">' . $number . '</a>';
+        $previous = $number;
+    }
+    if (!$topicList && $page < $pages) $out .= '<a href="?' . $query . '&amp;forum_page=' . ($page + 1) . '">→</a>';
     return $out . '</nav>';
 }
 
@@ -245,14 +383,21 @@ function forum_module_render(string $argument, array $context): string
     if ($section === '') {
         if (!$sections) return $out . '<p>' . site_escape($labels[4]) . '</p></div>';
         foreach ($sections as $id => $item) {
-            $out .= '<article style="padding:1rem;border:1px solid var(--line);border-radius:.7rem">'
-                . '<h2 style="margin:0 0 .35rem"><a href="?forum_section=' . rawurlencode((string)$id) . '">'
-                . site_escape($item['title']) . '</a></h2><div>' . forum_module_text($item['description']) . '</div></article>';
+            $summary = forum_module_section_summary((string)$id);
+            $icon = preg_match('/\Afa\s+fa-([a-z0-9-]+)\z/i', $item['icon'] ?? '', $iconMatch) ? $iconMatch[1] : 'comments';
+            $out .= '<article style="display:flex;align-items:center;gap:1rem;flex-wrap:wrap;padding:1.1rem;border:1px solid var(--line);border-radius:.8rem;background:var(--surface)">'
+                . '<span aria-hidden="true" style="display:grid;place-items:center;width:2.8rem;height:2.8rem;border-radius:.75rem;background:var(--accent-wash);color:var(--accent);flex:none"><i class="fa fa-' . site_escape($icon) . '"></i></span>'
+                . '<div style="flex:1;min-width:12rem"><h2 style="margin:0 0 .2rem;font-size:1.12rem;line-height:1.3"><a style="text-decoration:none" href="?forum_section=' . rawurlencode((string)$id) . '">'
+                . site_escape($item['title']) . '</a></h2><div style="color:var(--muted);font-size:.9rem">' . forum_module_text($item['description']) . '</div></div>'
+                . '<div style="color:var(--muted);font-size:.85rem">' . site_escape($labels[2]) . ': ' . $summary['topics'] . ' · ' . site_escape($labels[3]) . ': ' . $summary['posts'];
+            if (!empty($summary['last']['time'])) $out .= '<br>' . site_escape((string)($summary['last']['author'] ?? '')) . ' · ' . site_escape(date('d.m.Y H:i', (int)$summary['last']['time']));
+            $out .= '</div></article>';
         }
         return $out . '</div>';
     }
     if (!isset($sections[$section])) return $out . '<p>' . site_escape($labels[5]) . '</p></div>';
     $newData = forum_module_new_data($section);
+    $settings = forum_module_settings();
     $out .= '<nav aria-label="' . site_escape($labels[0]) . '"><a href="?">' . site_escape($labels[1]) . '</a> / '
         . ($topic !== '' ? '<a href="?forum_section=' . rawurlencode($section) . '">' . site_escape($sections[$section]['title']) . '</a>' : site_escape($sections[$section]['title'])) . '</nav>';
     $lines = preg_split('/\r\n|\r|\n/', rtrim(forum_module_read('data/' . $section . '/topics.txt'), "\r\n"));
@@ -267,16 +412,24 @@ function forum_module_render(string $argument, array $context): string
             if (!isset($lines[$i + 3]) || !ctype_digit(trim($lines[$i + 3]))) continue;
             $id = trim($lines[$i + 3]);
             $added = $newData['replies'][$id] ?? [];
-            $topics[] = ['id'=>$id, 'title'=>$lines[$i + 2], 'count'=>max(0, (int)($lines[$i + 4] ?? 0)) + 1 + (is_array($added) ? count($added) : 0)];
+            $meta = explode('^', $lines[$i + 1] ?? '');
+            $topics[] = ['id'=>$id, 'title'=>$lines[$i + 2], 'count'=>max(0, (int)($lines[$i + 4] ?? 0)) + 1 + (is_array($added) ? count($added) : 0),
+                'rating'=>$section === (string)$settings['reviews_section'] ? max(0, min(5, (int)($meta[2] ?? 0))) : 0];
         }
         $total = count($topics);
-        $page = min(max(1, (int)($_GET['forum_page'] ?? 1)), max(1, (int)ceil($total / 25)));
-        foreach (array_slice($topics, ($page - 1) * 25, 25) as $item) {
+        $perPage = $settings['topics_per_page'];
+        $page = min(max(1, (int)($_GET['forum_page'] ?? 1)), max(1, (int)ceil($total / $perPage)));
+        foreach (array_slice($topics, ($page - 1) * $perPage, $perPage) as $item) {
+            $topicPosts = $newData['topics'][$item['id']]['posts'] ?? $newData['replies'][$item['id']] ?? [];
+            $last = forum_module_last_post($section, $item['id'], is_array($topicPosts) ? $topicPosts : []);
             $out .= '<article style="padding:.85rem 1rem;border:1px solid var(--line);border-radius:.7rem"><a href="?forum_section='
                 . rawurlencode($section) . '&amp;forum_topic=' . rawurlencode($item['id']) . '"><strong>' . forum_module_text($item['title'])
-                . '</strong></a> <span style="color:var(--muted)">' . site_escape($labels[3]) . ': ' . $item['count'] . '</span></article>';
+                . '</strong></a> <span style="color:var(--muted)">' . site_escape($labels[3]) . ': ' . $item['count'] . '</span>';
+            if (($item['rating'] ?? 0) > 0) $out .= forum_module_stars($item['rating']);
+            if (!empty($last['time'])) $out .= '<span style="float:right;color:var(--muted);font-size:.9em;margin-inline-start:1rem">' . site_escape((string)($last['author'] ?? '')) . ' · ' . site_escape(date('d.m.Y H:i', $last['time'])) . '</span>';
+            $out .= forum_module_pagination((int)$item['count'], 1, 'forum_section=' . rawurlencode($section) . '&amp;forum_topic=' . rawurlencode($item['id']), $settings['posts_per_page'], true) . '</article>';
         }
-        $out .= forum_module_pagination($total, $page, 'forum_section=' . rawurlencode($section));
+        $out .= forum_module_pagination($total, $page, 'forum_section=' . rawurlencode($section), $perPage);
         $session = forum_module_public_user($context['base'] ?? '');
         if ($sections[$section]['create']) $out .= $session ? forum_module_form($section, '', $context['base'] ?? '', $session['token'], $ru) : forum_module_login_prompt($context['base'] ?? '', $ru);
         return $out . '</div>';
@@ -294,20 +447,26 @@ function forum_module_render(string $argument, array $context): string
     $posts = [];
     for ($i = 0; $i + 2 < count($lines); $i += 3) {
         $author = explode('|', $lines[$i + 1]);
-        $posts[] = ['author'=>($author[2] ?? '') !== '' ? $author[2] : ($author[0] ?? ''),
+        $posts[] = ['author'=>($author[2] ?? '') !== '' ? $author[2] : ($author[0] ?? ''), 'login'=>trim((string)($author[2] ?? '')), 'rating'=>$i === 0 && $section === (string)$settings['reviews_section'] ? max(0, min(5, (int)($author[5] ?? 0))) : 0,
             'time'=>ctype_digit(trim($lines[$i])) ? (int)$lines[$i] : 0, 'message'=>$lines[$i + 2], 'legacy'=>true];
     }
     $addedPosts = $newTopic['posts'] ?? $newData['replies'][$topic] ?? [];
     foreach (is_array($addedPosts) ? $addedPosts : [] as $post) if (is_array($post)) $posts[] = $post;
     $total = count($posts);
-    $page = min(max(1, (int)($_GET['forum_page'] ?? 1)), max(1, (int)ceil($total / 25)));
-    foreach (array_slice($posts, ($page - 1) * 25, 25) as $post) {
+    $perPage = $settings['posts_per_page'];
+    $page = min(max(1, (int)($_GET['forum_page'] ?? 1)), max(1, (int)ceil($total / $perPage)));
+    foreach (array_slice($posts, ($page - 1) * $perPage, $perPage) as $post) {
+        $name = (string)($post['author'] ?? ''); $login = (string)($post['login'] ?? '');
+        $status = !empty($post['admin']) && empty($post['legacy']) ? ($ru ? 'Администратор' : 'Administrator') : forum_module_author_status($login, $sections[$section]);
+        preg_match('/\A./us', trim($name), $initial);
         $out .= '<article style="padding:1rem;border:1px solid var(--line);border-radius:.7rem;overflow-wrap:anywhere"><p style="margin:0 0 .7rem"><strong>'
-            . site_escape((string)($post['author'] ?? '')) . '</strong> <time style="color:var(--muted)">'
-            . site_escape(date('d.m.Y H:i', (int)($post['time'] ?? 0))) . '</time></p><div>'
-            . (!empty($post['legacy']) ? forum_module_message((string)($post['message'] ?? '')) : nl2br(site_escape((string)($post['message'] ?? '')), false)) . '</div></article>';
+            . '<span aria-hidden="true" style="display:inline-grid;place-items:center;width:2rem;height:2rem;margin-inline-end:.5rem;border-radius:50%;background:var(--accent-wash);color:var(--accent)">' . site_escape($initial[0] ?? '?') . '</span>'
+            . site_escape($name) . '</strong>' . ($status !== '' ? ' <span style="color:var(--accent);font-size:.85em">' . site_escape($status) . '</span>' : '') . ' <time style="color:var(--muted)">'
+            . site_escape(date('d.m.Y H:i', (int)($post['time'] ?? 0))) . '</time></p>' . (!empty($post['rating']) ? forum_module_stars((int)$post['rating']) : '') . '<div>'
+            . (!empty($post['legacy']) ? forum_module_message((string)($post['message'] ?? ''), $context['base'] ?? '') : forum_module_bbcode(nl2br(site_escape((string)($post['message'] ?? '')), false), $context['base'] ?? '')) . '</div>'
+            . ($login !== '' ? forum_module_signature($login, $context['base'] ?? '') : '') . '</article>';
     }
-    $out .= forum_module_pagination($total, $page, 'forum_section=' . rawurlencode($section) . '&amp;forum_topic=' . rawurlencode($topic));
+    $out .= forum_module_pagination($total, $page, 'forum_section=' . rawurlencode($section) . '&amp;forum_topic=' . rawurlencode($topic), $perPage);
     $session = forum_module_public_user($context['base'] ?? '');
     if (empty($sections[$section]['private']) && !forum_module_is_closed($section, $topic)) $out .= $session ? forum_module_form($section, $topic, $context['base'] ?? '', $session['token'], $ru) : forum_module_login_prompt($context['base'] ?? '', $ru);
     return $out . '</div>';

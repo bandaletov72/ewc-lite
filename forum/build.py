@@ -10,7 +10,7 @@ release = json.loads((root / 'release.json').read_text(encoding='utf-8'))
 version = release.get('version')
 if not isinstance(version, str) or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
     raise SystemExit('Invalid forum version')
-names = ['version.php', 'module.php', 'import.php', 'extension.php', 'route.php']
+names = ['version.php', 'module.php', 'import.php', 'extension.php', 'route.php', 'smileys.php']
 files = {'forum/' + name: (root / 'source' / name).read_bytes() for name in names}
 if ("return '" + version + "';").encode() not in files['forum/version.php']:
     raise SystemExit('Forum version does not match release metadata')

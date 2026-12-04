@@ -8,13 +8,28 @@ require __DIR__ . '/forum-module.php';
 $base = site_base('app/forum-route.php');
 header('Cache-Control: private, no-store');
 header('X-Content-Type-Options: nosniff');
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && isset($_GET['smiley']) && is_string($_GET['smiley'])
+    && preg_match('/\A[a-z0-9_]{1,48}\z/', $_GET['smiley']) && is_file(__DIR__ . '/forum-smileys.php')) {
+    require __DIR__ . '/forum-smileys.php';
+    $smileys = forum_smiley_map(); $encoded = $smileys[$_GET['smiley']] ?? '';
+    $bytes = is_string($encoded) ? base64_decode($encoded, true) : false;
+    if (!is_string($bytes) || substr($bytes, 0, 8) !== "\x89PNG\r\n\x1a\n") { http_response_code(404); exit; }
+    header('Content-Type: image/png'); header('Cache-Control: public, max-age=86400'); echo $bytes; exit;
+}
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 65536) {
     http_response_code(405); exit;
 }
-if (!site_public_session($base)) { http_response_code(503); exit; }
+$admin = site_editor_session($base);
+if (!forum_module_start_public_session($base)) { http_response_code(503); exit; }
 $input = static function (string $key): string { return is_string($_POST[$key] ?? null) ? $_POST[$key] : ''; };
-$user = site_account_current();
-if (!$user || !hash_equals(site_account_token(), $input('csrf'))) { http_response_code(403); exit; }
+if ($admin) {
+    $user = ['id'=>'site-admin', 'name'=>site_region_settings()['public'] === 'ru' ? 'Администратор' : 'Administrator', 'enabled'=>true, 'forum_admin'=>true];
+    $token = $_SESSION['forumAdminCsrf'] ?? '';
+} else {
+    $user = site_account_current();
+    $token = $user ? site_account_token() : '';
+}
+if (!$user || !is_string($token) || $token === '' || !hash_equals($token, $input('csrf'))) { http_response_code(403); exit; }
 if (($_SESSION['forumLastPost'] ?? 0) > time() - 5) { http_response_code(429); exit; }
 try {
     $section = $input('section');
