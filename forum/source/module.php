@@ -54,7 +54,12 @@ function forum_module_message(string $text): string
         };
         $result = '';
         foreach ($container->childNodes as $child) $result .= $render($child);
-        return $result;
+        // Legacy forum posts use BBCode quotes alongside HTML. The content has
+        // already passed the HTML allowlist; leave escaped author names intact.
+        return preg_replace_callback('~\[quote(?:=([^\]\r\n]{0,160}))?\](.*?)\[/quote\]~isu', static function (array $match): string {
+            $author = trim($match[1] ?? '');
+            return '<blockquote>' . ($author !== '' ? '<strong>' . $author . '</strong><br>' : '') . $match[2] . '</blockquote>';
+        }, $result) ?? $result;
     } finally {
         libxml_clear_errors();
         libxml_use_internal_errors($previous);
@@ -161,6 +166,12 @@ function forum_module_form(string $section, string $topic, string $base, string 
         . '<div><button type="submit">' . ($ru ? 'Отправить' : 'Post') . '</button></div></form>';
 }
 
+function forum_module_login_prompt(string $base, bool $ru): string
+{
+    return '<p><a href="' . site_escape(site_url($base, 'app/users-route.php')) . '">'
+        . ($ru ? 'Войдите, чтобы написать на форуме' : 'Sign in to post on the forum') . '</a></p>';
+}
+
 function forum_module_pagination(int $total, int $page, string $query): string
 {
     $pages = max(1, (int)ceil($total / 25));
@@ -204,7 +215,9 @@ function forum_module_render(string $argument, array $context): string
         }
         for ($i = count($lines) - 5; $i >= 0; $i -= 5) {
             if (!isset($lines[$i + 3]) || !ctype_digit(trim($lines[$i + 3]))) continue;
-            $topics[] = ['id'=>trim($lines[$i + 3]), 'title'=>$lines[$i + 2], 'count'=>(int)($lines[$i + 4] ?? 0)];
+            $id = trim($lines[$i + 3]);
+            $added = $newData['replies'][$id] ?? [];
+            $topics[] = ['id'=>$id, 'title'=>$lines[$i + 2], 'count'=>max(0, (int)($lines[$i + 4] ?? 0)) + 1 + (is_array($added) ? count($added) : 0)];
         }
         $total = count($topics);
         $page = min(max(1, (int)($_GET['forum_page'] ?? 1)), max(1, (int)ceil($total / 25)));
@@ -215,7 +228,7 @@ function forum_module_render(string $argument, array $context): string
         }
         $out .= forum_module_pagination($total, $page, 'forum_section=' . rawurlencode($section));
         $session = forum_module_public_user($context['base'] ?? '');
-        if ($session && $sections[$section]['create']) $out .= forum_module_form($section, '', $context['base'] ?? '', $session['token'], $ru);
+        if ($sections[$section]['create']) $out .= $session ? forum_module_form($section, '', $context['base'] ?? '', $session['token'], $ru) : forum_module_login_prompt($context['base'] ?? '', $ru);
         return $out . '</div>';
     }
     $listed = false;
@@ -246,6 +259,6 @@ function forum_module_render(string $argument, array $context): string
     }
     $out .= forum_module_pagination($total, $page, 'forum_section=' . rawurlencode($section) . '&amp;forum_topic=' . rawurlencode($topic));
     $session = forum_module_public_user($context['base'] ?? '');
-    if ($session && empty($sections[$section]['private']) && !forum_module_is_closed($section, $topic)) $out .= forum_module_form($section, $topic, $context['base'] ?? '', $session['token'], $ru);
+    if (empty($sections[$section]['private']) && !forum_module_is_closed($section, $topic)) $out .= $session ? forum_module_form($section, $topic, $context['base'] ?? '', $session['token'], $ru) : forum_module_login_prompt($context['base'] ?? '', $ru);
     return $out . '</div>';
 }
