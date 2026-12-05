@@ -59,6 +59,13 @@ if not all(path == 'shop/index.php' or any(regex.fullmatch(path)
            for regex in [module_pattern, engine_pattern, docs_pattern]) for path in files):
     raise SystemExit('Unexpected overlay path')
 module = {path.removeprefix('admin/'): data for path, data in files.items() if module_pattern.fullmatch(path)}
+for path, data in module.items():
+    if not path.endswith('.php'):
+        continue
+    for dependency in re.findall(rb"\brequire(?:_once)?\s*\(?\s*__DIR__\s*\.\s*['\"]/([^'\"]+)['\"]", data):
+        required = 'shop/' + dependency.decode('utf-8')
+        if required not in module:
+            raise SystemExit(f'Marketplace package is missing {required}, required by {path}')
 engine = {path: data for path, data in files.items() if engine_pattern.fullmatch(path) and path != 'update.php'}
 for path, expected in [('app/version.php', version), ('admin/shop/version.php', shop_version)]:
     if f"return '{expected}';".encode() not in files[path]:
@@ -102,5 +109,3 @@ if presets.is_file():
             write(addon, 'integration.json', json_bytes({'id': addon_id, **module}))
         catalog[addon_id] = {'driver': driver, 'version': addon_version}
     (target / 'integrations/catalog.json').write_bytes(json_bytes({'schema': 1, 'modules': catalog}))
-
-
