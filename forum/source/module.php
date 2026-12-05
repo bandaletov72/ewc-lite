@@ -79,6 +79,14 @@ function forum_module_bbcode_link(string $raw, string $label, string $base = '')
     return $label;
 }
 
+function forum_module_external_image_link(string $url): string
+{
+    $ru = site_region_settings()['public'] === 'ru';
+    $label = $ru ? '⚠ Внимание: переход на внешний сайт' : '⚠ External link — opens another site';
+    $title = $ru ? 'Внешняя ссылка. Переход откроет сайт, на котором размещено изображение.' : 'External link. This opens the site hosting the image.';
+    return '<a href="' . site_escape($url) . '" rel="ugc nofollow noopener noreferrer" title="' . site_escape($title) . '">' . site_escape($label) . '</a>';
+}
+
 function forum_module_autolink(string $html, string $base = ''): string
 {
     $parts = preg_split('~(<[^>]*>)~', $html, -1, PREG_SPLIT_DELIM_CAPTURE);
@@ -128,6 +136,7 @@ function forum_module_bbcode(string $html, string $base = ''): string
             elseif ($host === '' && ($scheme !== '' || substr($url, 0, 2) === '//')) return site_escape($m[0]);
             if ($host === '' && substr($url, 0, 1) !== '/') $url = '/' . $url;
             if (strpos(rawurldecode($url), '..') !== false) return site_escape($m[0]);
+            if ($host !== '' && !$sameHost) return forum_module_external_image_link($url);
             if (!preg_match('~\.(?:png|jpe?g|gif|webp)(?:\?[^#]*)?(?:\#.*)?$~i', $url)) {
                 $label = site_region_settings()['public'] === 'ru' ? 'Открыть изображение' : 'Open image';
                 return '<a href="' . site_escape(forum_module_link_href($url, $base)) . '" rel="ugc nofollow noopener noreferrer">' . $label . '</a>';
@@ -216,6 +225,12 @@ function forum_module_message(string $text, string $base = ''): string
                 $src = trim($node->getAttribute('src'));
                 if (preg_match('~\A/(?:i/forum|uploads|gallery|images)/[A-Za-z0-9_./%\-]+\.(?:png|jpe?g|gif|webp)\z~i', $src) && strpos($src, '..') === false)
                     return '<img src="' . site_escape($src) . '" alt="' . site_escape($node->getAttribute('alt')) . '" loading="lazy">';
+                $external = parse_url($src);
+                if (is_array($external) && in_array(strtolower($external['scheme'] ?? ''), ['http', 'https'], true) && !empty($external['host'])
+                    && !isset($external['user']) && !isset($external['pass'])
+                    && !preg_match('/[\x00-\x20\x7f<>"\']/', $src)) {
+                    return forum_module_external_image_link($src);
+                }
                 return '';
             }
             if (in_array($tag, ['p','strong','b','em','i','u','s','blockquote','ul','ol','li','pre','code'], true)) return '<' . $tag . '>' . $content . '</' . $tag . '>';
