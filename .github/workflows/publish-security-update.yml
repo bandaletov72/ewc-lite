@@ -1,0 +1,145 @@
+name: Publish signed core security update
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - updates/security-release.json
+      - .github/workflows/publish-security-update.yml
+
+concurrency: publish-core-security-update
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Build core and forum packages
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/security-assets"
+          snapshot="$RUNNER_TEMP/security-snapshot"
+          mkdir "$assets" "$snapshot"
+          git -C "$snapshot" init --quiet
+          git -C "$snapshot" remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git -C "$snapshot" fetch --quiet --no-tags --depth=1 origin "$GITHUB_SHA"
+          git -C "$snapshot" checkout --quiet --detach FETCH_HEAD
+          cd "$snapshot"
+
+          version=$(jq -er '.version | strings' updates/security-release.json)
+          base=$(jq -er '.baseVersion | strings' updates/security-release.json)
+          latest=$(jq -er '.version | strings' updates/latest.json)
+          [[ $version == 1.6.163 && $base == 1.6.162 ]]
+          [[ $(printf '%s\n' "$latest" "$version" | sort -V | tail -n 1) == "$version" ]]
+          tag=v$version
+
+          python3 .github/build-core-update.py . "full/v$base/php-site.zip" \
+            "updates/v$base/php-site-update.zip" "updates/overlays/$tag" "$assets"
+          python3 forum/build.py "$assets/forum.zip"
+          unzip -tq "$assets/php-site.zip"
+          unzip -tq "$assets/php-site-update.zip"
+          unzip -tq "$assets/forum.zip"
+          [[ $(unzip -p "$assets/php-site-update.zip" manifest.json | jq -er '.version') == "$version" ]]
+          [[ $(unzip -p "$assets/forum.zip" manifest.json | jq -er '.version') == "$(jq -er '.version' forum/release.json)" ]]
+          unzip -p "$assets/php-site.zip" php-site/maintenance/release-public.pem > "$assets/public.pem"
+          echo "7d1d57014ddb4642aebf7c4dfd0593f75326933c25685957228b82e5d6143d3b  $assets/public.pem" | sha256sum -c -
+          printf 'SECURITY_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
+          printf 'SECURITY_BASE=%s\n' "$base" >> "$GITHUB_ENV"
+
+      - name: Sign and verify packages
+        shell: bash
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$RELEASE_SIGNING_KEY" ]]; then
+            echo "::error::Missing repository secret RELEASE_SIGNING_KEY"
+            exit 1
+          fi
+          cd "$RUNNER_TEMP/security-assets"
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key"
+          unset RELEASE_SIGNING_KEY
+          for package in php-site.zip php-site-update.zip forum.zip; do
+            openssl dgst -sha256 -sign "$key" -passin pass: -out "$package.sig" "$package"
+            openssl dgst -sha256 -verify public.pem -signature "$package.sig" "$package"
+          done
+
+      - name: Publish packages and release metadata
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/security-assets"
+          cd "$RUNNER_TEMP/security-snapshot"
+          tag=v$SECURITY_VERSION
+          mkdir -p "full/$tag" "updates/$tag"
+          cp "$assets/php-site.zip" "$assets/php-site.zip.sig" "full/$tag/"
+          cp "$assets/php-site.zip" "full/$tag/ewc-lite.zip"
+          cp "$assets/php-site.zip.sig" "full/$tag/ewc-lite.zip.sig"
+          cp "$assets/php-site-update.zip" "$assets/php-site-update.zip.sig" "updates/$tag/"
+          cp "$assets/php-site-update.zip" "updates/$tag/ewc-lite-update.zip"
+          cp "$assets/php-site-update.zip.sig" "updates/$tag/ewc-lite-update.zip.sig"
+          cp "$assets/forum.zip" "$assets/forum.zip.sig" "updates/$tag/"
+          cp "$assets/php-site.zip" "$assets/ewc-lite.zip"
+          cp "$assets/php-site.zip.sig" "$assets/ewc-lite.zip.sig"
+          cp "$assets/php-site-update.zip" "$assets/ewc-lite-update.zip"
+          cp "$assets/php-site-update.zip.sig" "$assets/ewc-lite-update.zip.sig"
+
+          python3 - "$SECURITY_VERSION" <<'PYTHON'
+          import json
+          import sys
+          from pathlib import Path
+
+          version = sys.argv[1]
+          release = json.loads(Path('updates/security-release.json').read_text(encoding='utf-8'))
+          latest = json.loads(Path('updates/latest.json').read_text(encoding='utf-8'))
+          latest.update({'version': version, 'notes': release['notes'], 'updateAsset': 'ewc-lite-update.zip'})
+          Path('updates/latest.json').write_text(json.dumps(latest, ensure_ascii=False) + '\n', encoding='utf-8')
+          forum = json.loads(Path('forum/release.json').read_text(encoding='utf-8'))
+          Path('updates/forum-latest.json').write_text(json.dumps({
+              'version': forum['version'], 'tag': 'v' + version, 'notes': forum.get('notes', '')
+          }, ensure_ascii=False) + '\n', encoding='utf-8')
+          PYTHON
+
+          git add -- "full/$tag" "updates/$tag" updates/latest.json updates/forum-latest.json
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Publish signed security packages $tag"
+          gh auth setup-git --hostname github.com
+          git push origin HEAD:refs/heads/main
+
+          jq -r '.notes' updates/security-release.json > "$assets/release-notes.txt"
+          release_assets=("$assets/ewc-lite.zip" "$assets/ewc-lite.zip.sig" \
+            "$assets/ewc-lite-update.zip" "$assets/ewc-lite-update.zip.sig" \
+            "$assets/php-site.zip" "$assets/php-site.zip.sig" \
+            "$assets/php-site-update.zip" "$assets/php-site-update.zip.sig" \
+            "$assets/forum.zip" "$assets/forum.zip.sig")
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse HEAD)" --latest \
+              --title "EWC Lite security update $SECURITY_VERSION" --notes-file "$assets/release-notes.txt" "${release_assets[@]}"
+          fi
+
+          python3 - "$SECURITY_VERSION" "$SECURITY_BASE" <<'PYTHON'
+          import json
+          import sys
+          from pathlib import Path
+
+          version, base = sys.argv[1:]
+          release = json.loads(Path('updates/security-release.json').read_text(encoding='utf-8'))
+          Path('updates/release.json').write_text(json.dumps({
+              'version': version, 'baseVersion': base, 'notes': release['notes']
+          }, ensure_ascii=False) + '\n', encoding='utf-8')
+          PYTHON
+          git add -- updates/release.json
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Register security release $tag"
+          git push origin HEAD:refs/heads/main
+
