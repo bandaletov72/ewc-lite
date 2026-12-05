@@ -31,6 +31,15 @@ def digests(files):
     return {name: hashlib.sha256(data).hexdigest() for name, data in sorted(files.items())}
 
 
+private_paths = {
+    'admin/arduino-import.php', 'app/extensions/arduino.php', 'app/extensions/arduino-font.php',
+    'app/extensions/basic.php', 'app/basic-route.php', 'app/zx-media.php',
+    'app/compat-ewc-old-arduino-compiler.php', 'app/compat-ewc-old-arduino-route.php',
+    'app/compat-ewc-old-arduino-runtime.php', 'templates/arduino-basic.php', 'templates/zx-core.php',
+    'docs/zx-spectrum.md', 'docs/licenses/minzx-LICENSE.txt', 'docs/licenses/zx-floppy-sound-NOTICE.txt',
+    'docs/licenses/zx-rom-NOTICE.txt',
+}
+
 root, full_base, update_base, overlay, target = (Path(name) for name in sys.argv[1:])
 release = json.loads((root / 'updates/release.json').read_text(encoding='utf-8'))
 version, shop_version = release['version'], release['shopVersion']
@@ -44,6 +53,8 @@ engine_pattern = re.compile(
 )
 docs_pattern = re.compile(r'docs/(?:legacy-[a-z-]+\.md|content-api\.md|dezinfektori\.md|marketplace\.md|admin-faq(?:\.en)?\.md|zx-spectrum\.md|licenses/(?:minzx-LICENSE|zx-floppy-sound-NOTICE|zx-rom-NOTICE)\.txt|help/(?:[a-z]{2}/)?[A-Za-z0-9-]+\.md)|admin/languages/zh\.php|README\.md')
 files = {file.relative_to(overlay).as_posix(): file.read_bytes() for file in overlay.rglob('*') if file.is_file()}
+if private_paths.intersection(files):
+    raise SystemExit('Private modules must not be included in the public CMS overlay')
 if not all(path == 'shop/index.php' or any(regex.fullmatch(path)
            for regex in [module_pattern, engine_pattern, docs_pattern]) for path in files):
     raise SystemExit('Unexpected overlay path')
@@ -55,15 +66,18 @@ for path, expected in [('app/version.php', version), ('admin/shop/version.php', 
 
 target.mkdir(parents=True, exist_ok=True)
 overlay_zip(full_base, target / 'php-site.zip', {'php-site/' + path: data for path, data in files.items()},
-            lambda name: name.startswith('php-site/shop/') and not name.endswith('/'))
+            lambda name: (name.startswith('php-site/shop/') and not name.endswith('/'))
+            or (name.startswith('php-site/') and name[len('php-site/'):] in private_paths))
 with ZipFile(update_base) as base:
     manifest = json.loads(base.read('manifest.json'))
 manifest['files'].update(digests(engine))
 manifest['files'].pop('update.php', None)
+for path in private_paths:
+    manifest['files'].pop(path, None)
 manifest['files'] = dict(sorted(manifest['files'].items()))
 manifest['version'] = version
 overlay_zip(update_base, target / 'php-site-update.zip', {**engine, 'manifest.json': json_bytes(manifest)},
-            lambda name: name == 'update.php')
+            lambda name: name == 'update.php' or name in private_paths)
 
 with ZipFile(target / 'marketplace.zip', 'w') as archive:
     for name, data in sorted(module.items()):
@@ -88,3 +102,5 @@ if presets.is_file():
             write(addon, 'integration.json', json_bytes({'id': addon_id, **module}))
         catalog[addon_id] = {'driver': driver, 'version': addon_version}
     (target / 'integrations/catalog.json').write_bytes(json_bytes({'schema': 1, 'modules': catalog}))
+
+
