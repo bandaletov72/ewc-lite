@@ -150,36 +150,46 @@ if (!defined('SITE_ROOT')) {
     try { $phoneFailover = site_read_record($phoneFailoverPath, 16384); } catch (RuntimeException $exception) { $phoneFailover = []; }
     $phoneFailoverCache = [];
     try { $phoneFailoverCache = site_read_record(SITE_ROOT . '/admin/.phone-failover-cache.php', 16384); } catch (RuntimeException $exception) { $phoneFailoverCache = []; }
-    $phoneFailoverUrl = is_string($phoneFailover['url'] ?? null) && $phoneFailover['url'] !== ''
-        ? $phoneFailover['url'] : 'https://www.door.ru/yosh/achtung/read.php?site=stalservice.ru';
+    $phoneFailoverUrl = $phoneFailoverProbe['url'] ?? ($phoneFailover['url'] ?? '');
+    $phoneFailoverMarker = $phoneFailoverProbe['marker'] ?? ($phoneFailover['normalMarker'] ?? '0');
+    $phoneFailoverRules = isset($phoneFailoverProbe)
+        ? $phoneFailoverProbe['replacements'] : ($phoneFailoverCache['replacements'] ?? []);
     ?>
     <section class="panel form-stack" aria-labelledby="phone-failover-title">
         <h2 id="phone-failover-title">Аварийная подмена телефонов</h2>
-        <p class="hint">По умолчанию выключена. Сервер проверяет адрес не чаще одного раза в 5 минут. Ответ — обычная строка: номера и пары замены берутся из разделённых символом «|» записей.</p>
+        <p class="hint">При включённой подмене сервер проверяет адрес при посещении сайта не чаще одного раза в 5 минут. Кнопка «Проверить аварию» сразу обновляет режим для сохранённых настроек. Ответ, равный маркеру (по умолчанию <code>0</code>), означает, что аварии нет.</p>
+        <p class="hint">При аварии сервис возвращает строку <code>домен|название:исходный номер:новый номер:подшаблон|…</code>. Домен должен совпадать с текущим сайтом. Пустой новый номер скрывает телефон. Если указан подшаблон, например <code>telef</code>, правило применяется только к нему. Неизвестный подшаблон пропускается. Если код пустой, правило действует на телефонные подшаблоны с указанным исходным номером.</p>
         <form class="form-stack" method="post" action="<?= site_escape($settingsUrl) ?>">
-            <input type="hidden" name="action" value="save-phone-failover">
             <input type="hidden" name="csrf" value="<?= site_escape($token) ?>">
             <input type="hidden" name="phone_failover_revision" value="<?= site_escape(admin_settings_revision($phoneFailover)) ?>">
             <label class="choice"><input type="checkbox" name="phone_failover_enabled" value="1"<?= !empty($phoneFailover['enabled']) ? ' checked' : '' ?>> Включить аварийную подмену телефонов</label>
             <label class="field">URL проверки режима
-                <input type="url" name="phone_failover_url" value="<?= site_escape($phoneFailoverUrl) ?>" maxlength="2048" placeholder="https://www.door.ru/yosh/achtung/read.php?site=example.ru" required>
+                <input type="url" name="phone_failover_url" value="<?= site_escape($phoneFailoverUrl) ?>" maxlength="2048">
             </label>
-            <label class="field">Маркер активной аварии в ответе
-                <input name="phone_failover_marker" value="<?= site_escape((string) ($phoneFailover['alarmMarker'] ?? '')) ?>" maxlength="160" placeholder="Уникальная строка из ответа при аварии" <?= !empty($phoneFailover['enabled']) ? 'required' : '' ?>>
+            <label class="field">Маркер отсутствия аварии
+                <input name="phone_failover_normal_marker" value="<?= site_escape($phoneFailoverMarker) ?>" maxlength="160" placeholder="0">
             </label>
-            <small class="hint">Когда маркер найден, номера подменяются по парам «обычный номер → временный номер» из ответа сервиса. Введите маркер, который появляется только при сбое; без него режим не включится.</small>
-            <?php if (!empty($phoneFailoverCache['checkedAt'])): ?>
-                <small class="hint">Последняя проверка: <?= site_escape(date('d.m.Y H:i:s', (int) $phoneFailoverCache['checkedAt'])) ?> · <?= !empty($phoneFailoverCache['active']) ? 'аварийный режим активен' : 'обычный режим' ?></small>
-                <?php if (is_array($phoneFailoverCache['replacements'] ?? null) && $phoneFailoverCache['replacements']): ?>
-                    <small class="hint">Подмены, полученные из источника:</small>
-                    <ul><?php foreach ($phoneFailoverCache['replacements'] as $normalPhone => $temporaryPhone): ?>
-                        <?php if (is_string($normalPhone) && is_string($temporaryPhone)): ?><li><code>+<?= site_escape($normalPhone) ?></code> → <code><?= site_escape($temporaryPhone) ?></code></li><?php endif; ?>
-                    <?php endforeach; ?></ul>
-                <?php endif; ?>
+            <?php if (isset($phoneFailoverProbe)): ?>
+                <p class="notice" role="status"><?= $phoneFailoverRules === null
+                    ? 'Сервис недоступен либо вернул другой домен или неверный формат.'
+                    : ($phoneFailoverRules ? 'Сервис сообщает об аварии. Получены правила подмены.' : 'Сервис сообщает, что аварии нет.') ?></p>
+            <?php elseif (!empty($phoneFailoverCache['checkedAt'])): ?>
+                <small class="hint">Последняя автоматическая проверка: <?= site_escape(date('d.m.Y H:i:s', (int) $phoneFailoverCache['checkedAt'])) ?>
+                    <?php if (!empty($phoneFailoverCache['failed'])): ?> · ответ недоступен или не распознан<?php endif; ?></small>
             <?php else: ?>
                 <small class="hint">Режим и номера появятся после первой проверки сайта. Проверки выполняются при обращениях к сайту, не чаще раза в 5 минут.</small>
             <?php endif; ?>
-            <div><button class="button-primary" type="submit">Сохранить настройки телефонии</button></div>
+            <?php if ($phoneFailoverRules): ?>
+                <ul><?php foreach ($phoneFailoverRules as $rule): ?>
+                    <?php if (!is_array($rule)) continue; ?>
+                    <li><code>+<?= site_escape($rule['number']) ?></code> → <?= $rule['replacement'] === '' ? 'скрыть' : '<code>' . site_escape($rule['replacement']) . '</code>' ?>
+                        <?php if ($rule['code'] !== ''): ?> <code>[<?= site_escape($rule['code']) ?>]</code><?php endif; ?></li>
+                <?php endforeach; ?></ul>
+            <?php endif; ?>
+            <div class="header-actions">
+                <button class="button-primary" type="submit" name="action" value="save-phone-failover">Сохранить настройки телефонии</button>
+                <button class="button" type="submit" name="action" value="check-phone-failover">Проверить аварию</button>
+            </div>
         </form>
     </section>
     <?php require __DIR__ . '/recovery-settings-view.php'; ?>

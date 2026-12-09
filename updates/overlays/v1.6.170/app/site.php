@@ -315,19 +315,37 @@ function site_settings(string $language = ''): array
     return $settings;
 }
 
-function site_phone_failover_replace_map(string $response): array
+function site_phone_failover_domain(string $host): string
 {
+    $host = site_normalize_domain(trim($host));
+    return substr($host, 0, 4) === 'www.' ? substr($host, 4) : $host;
+}
+
+function site_phone_failover_parse(string $response, string $normalMarker, string $site): ?array
+{
+    $response = trim($response);
+    if ($response === $normalMarker) return [];
+    $rows = explode('|', $response);
+    $expected = site_phone_failover_domain($site);
+    if ($expected === '' || site_phone_failover_domain(array_shift($rows)) !== $expected) return null;
+
     $result = [];
-    foreach (explode('|', trim($response, "|\r\n \t")) as $row) {
+    foreach ($rows as $row) {
         $fields = explode(':', $row);
         if (count($fields) < 3) continue;
-        $normal = preg_replace('/\D+/', '', trim($fields[1]));
-        $temporary = preg_replace('/\D+/', '', trim($fields[2]));
-        if (!is_string($normal) || !is_string($temporary) || strlen($normal) < 7 || strlen($normal) > 15
-            || strlen($temporary) < 7 || strlen($temporary) > 15 || $normal === $temporary) continue;
-        $result[$normal] = '+' . $temporary;
+        $normal = trim($fields[1]);
+        $temporary = trim($fields[2]);
+        if (!preg_match('/\A\+?[0-9\s().-]+\z/', $normal)
+            || ($temporary !== '' && !preg_match('/\A\+?[0-9\s().-]+\z/', $temporary))) continue;
+        $normal = preg_replace('/\D+/', '', $normal);
+        $replacement = preg_replace('/\D+/', '', $temporary);
+        if (!preg_match('/\A[0-9]{7,15}\z/', $normal)
+            || ($temporary !== '' && !preg_match('/\A[0-9]{7,15}\z/', $replacement))) continue;
+        $code = strtolower(trim($fields[3] ?? '', "[] \r\n\t"));
+        if ($code !== '' && !site_valid_snippet($code)) continue;
+        $result[$normal . ':' . $code] = ['number'=>$normal, 'replacement'=>$temporary === '' ? '' : '+' . $replacement, 'code'=>$code];
     }
-    return $result;
+    return $result ?: null;
 }
 
 function site_phone_failover_fetch(string $url): ?string
@@ -389,24 +407,29 @@ function site_phone_failover_cache_write(array $cache): void
     if (!@rename($temporary, $path)) @unlink($temporary);
 }
 
-function site_phone_failover_state(): array
+function site_phone_failover_state(bool $refresh = false): array
 {
     static $state;
-    if ($state !== null) return $state;
-    $state = ['active'=>false, 'replacements'=>[]];
+    if (!$refresh && $state !== null) return $state;
+    $state = ['active'=>false, 'replacements'=>[], 'failed'=>true];
     $configPath = SITE_ROOT . '/admin/.phone-failover.php';
     try { $config = site_read_record($configPath, 16384); } catch (RuntimeException $exception) { return $state; }
-    if (empty($config['enabled']) || !is_string($config['url'] ?? null) || !is_string($config['alarmMarker'] ?? null)) return $state;
+    if (empty($config['enabled']) || !is_string($config['url'] ?? null)) return $state;
+    $normalMarker = is_string($config['normalMarker'] ?? null) && trim($config['normalMarker']) !== ''
+        ? trim($config['normalMarker']) : '0';
     $parts = parse_url($config['url']);
     parse_str((string) ($parts['query'] ?? ''), $query);
+    $site = site_phone_failover_domain(site_host());
     if (!is_array($parts) || ($parts['scheme'] ?? '') !== 'https' || strtolower((string) ($parts['host'] ?? '')) !== 'www.door.ru'
-        || ($parts['path'] ?? '') !== '/yosh/achtung/read.php' || !preg_match('/\A[a-z0-9.-]{1,253}\z/i', (string) ($query['site'] ?? ''))) return $state;
+        || ($parts['path'] ?? '') !== '/yosh/achtung/read.php' || $site === '' || !is_string($query['site'] ?? null)
+        || site_phone_failover_domain($query['site']) !== $site) return $state;
     $cachePath = SITE_ROOT . '/admin/.phone-failover-cache.php';
     try { $cache = site_read_record($cachePath, 16384); } catch (RuntimeException $exception) { $cache = []; }
     $now = time();
-    $configHash = hash('sha256', $config['url'] . "\0" . $config['alarmMarker'] . "\0" . (string) ($config['updatedAt'] ?? ''));
-    if (($cache['configHash'] ?? '') === $configHash && isset($cache['checkedAt']) && is_int($cache['checkedAt']) && $cache['checkedAt'] > $now - 300) {
-        $state = ['active'=>!empty($cache['active']), 'replacements'=>is_array($cache['replacements'] ?? null) ? $cache['replacements'] : []];
+    $configHash = hash('sha256', $config['url'] . "\0normal\0" . $site . "\0" . $normalMarker . "\0" . (string) ($config['updatedAt'] ?? ''));
+    if (!$refresh && ($cache['configHash'] ?? '') === $configHash && isset($cache['checkedAt']) && is_int($cache['checkedAt']) && $cache['checkedAt'] > $now - 300) {
+        $state = ['active'=>!empty($cache['active']), 'replacements'=>is_array($cache['replacements'] ?? null) ? $cache['replacements'] : [],
+            'failed'=>!empty($cache['failed'])];
         return $state;
     }
     $lockPath = SITE_ROOT . '/admin/.phone-failover.lock';
@@ -415,23 +438,27 @@ function site_phone_failover_state(): array
     try {
         if (!flock($lock, LOCK_EX)) return $state;
         try { $cache = site_read_record($cachePath, 16384); } catch (RuntimeException $exception) { $cache = []; }
-        if (($cache['configHash'] ?? '') === $configHash && isset($cache['checkedAt']) && is_int($cache['checkedAt']) && $cache['checkedAt'] > $now - 300) {
-            $state = ['active'=>!empty($cache['active']), 'replacements'=>is_array($cache['replacements'] ?? null) ? $cache['replacements'] : []];
+        if (!$refresh && ($cache['configHash'] ?? '') === $configHash && isset($cache['checkedAt']) && is_int($cache['checkedAt']) && $cache['checkedAt'] > $now - 300) {
+            $state = ['active'=>!empty($cache['active']), 'replacements'=>is_array($cache['replacements'] ?? null) ? $cache['replacements'] : [],
+                'failed'=>!empty($cache['failed'])];
             return $state;
         }
         $response = site_phone_failover_fetch($config['url']);
-        if ($response !== null) {
-            $cache = ['checkedAt'=>$now, 'configHash'=>$configHash, 'active'=>$config['alarmMarker'] !== '' && stripos($response, $config['alarmMarker']) !== false,
-                'replacements'=>site_phone_failover_replace_map($response)];
+        $replacements = $response === null ? null : site_phone_failover_parse($response, $normalMarker, $site);
+        if ($replacements !== null) {
+            $cache = ['checkedAt'=>$now, 'configHash'=>$configHash, 'active'=>$replacements !== [],
+                'replacements'=>$replacements, 'failed'=>false];
         } else {
             if (($cache['configHash'] ?? '') !== $configHash) $cache = [];
             $cache['checkedAt'] = $now;
             $cache['configHash'] = $configHash;
             $cache['active'] = !empty($cache['active']);
             $cache['replacements'] = is_array($cache['replacements'] ?? null) ? $cache['replacements'] : [];
+            $cache['failed'] = true;
         }
         site_phone_failover_cache_write($cache);
-        $state = ['active'=>!empty($cache['active']), 'replacements'=>is_array($cache['replacements'] ?? null) ? $cache['replacements'] : []];
+        $state = ['active'=>!empty($cache['active']), 'replacements'=>is_array($cache['replacements'] ?? null) ? $cache['replacements'] : [],
+            'failed'=>!empty($cache['failed'])];
         return $state;
     } finally {
         flock($lock, LOCK_UN);
@@ -439,18 +466,47 @@ function site_phone_failover_state(): array
     }
 }
 
-function site_phone_failover_apply(string $html): string
+function site_phone_failover_apply(string $html, string $code): string
 {
+    if ($html === '' || !preg_match('/[0-9]{2}/', $html)) return $html;
     $state = site_phone_failover_state();
     if (empty($state['active']) || !is_array($state['replacements'])) return $html;
-    foreach ($state['replacements'] as $normal => $temporary) {
-        if (!is_string($normal) || !preg_match('/\A[0-9]{7,15}\z/', $normal) || !is_string($temporary)) continue;
-        $pattern = '/(?<![0-9])' . implode('[\s().-]*', str_split($normal)) . '(?![0-9])/u';
-        $replacement = preg_replace('/\D+/', '', $temporary);
-        if (!is_string($replacement) || $replacement === '') continue;
-        $html = preg_replace($pattern, '+' . $replacement, $html) ?? $html;
+    $patterns = [];
+    $replacements = [];
+    foreach ($state['replacements'] as $rule) {
+        $normal = $rule['number'] ?? '';
+        $temporary = $rule['replacement'] ?? null;
+        $target = $rule['code'] ?? null;
+        if (($target !== '' && $target !== $code) || !is_string($normal) || !preg_match('/\A[0-9]{7,15}\z/', $normal)
+            || !is_string($temporary) || ($temporary !== '' && !preg_match('/\A\+[0-9]{7,15}\z/', $temporary))) continue;
+        if (array_key_exists($normal, $replacements) && $target === '') continue;
+        $patterns[] = implode('[\s().-]*', str_split($normal));
+        $replacements[$normal] = $temporary;
     }
-    return $html;
+    if (!$patterns) return $html;
+    if (in_array('', $replacements, true)) {
+        $html = preg_replace_callback('~<a\b[^>]*(?<![\w-])href\s*=\s*(["\x27])tel:([^"\x27]*)\1[^>]*>.*?</a\s*>~is',
+            static function (array $match) use ($replacements): string {
+                $number = preg_replace('/\D+/', '', $match[2]);
+                return ($replacements[$number] ?? null) === '' ? '' : $match[0];
+            }, $html) ?? $html;
+    }
+    usort($patterns, static function (string $a, string $b): int { return strlen($b) <=> strlen($a); });
+    $pattern = '/(?<![+0-9])(?:(tel:))?(?:\+\s*)?(?:' . implode('|', $patterns) . ')(?![0-9])/iu';
+    return preg_replace_callback($pattern, static function (array $match) use ($replacements): string {
+        $number = $replacements[preg_replace('/\D+/', '', $match[0])] ?? null;
+        if ($number === null) return $match[0];
+        if (!empty($match[1])) return $match[1] . $number;
+        return preg_replace('/\A(\+[17])([0-9]{3})([0-9]{3})([0-9]{2})([0-9]{2})\z/', '$1 ($2) $3-$4-$5', $number) ?? $number;
+    }, $html) ?? $html;
+}
+
+function site_phone_snippet_number(string $code, array $snippets): string
+{
+    $number = trim($snippets[$code] ?? '');
+    if (!site_valid_snippet($code) || !preg_match('/\A\+?[0-9][0-9 ().-]*\z/', $number)
+        || !preg_match('/\A[0-9]{7,15}\z/', preg_replace('/\D+/', '', $number))) return '';
+    return site_phone_failover_apply($number, $code);
 }
 
 function site_valid_snippet(string $name): bool
@@ -638,6 +694,7 @@ function site_content_pattern(array $extensions): string
     (?: (?P<mapSection>[^\[\]]*) \[/(?:\k<sectionMap>|mapliist)\] )?
   | \[(?P<map>maps?|route)(?:[\x20\t]+(?P<mapOptions>(?:[^"\]\r\n]++|"[^"\r\n]*")+))?\]
   | \[(?P<actionButton>button)[\x20\t]+(?P<actionButtonOptions>(?:[^"\]\r\n]++|"[^"\r\n]*")+)\]
+  | \[(?P<phoneOptions>phone[\x20\t]+(?:[^"\]\r\n]++|"[^"\r\n]*")+)\]
   | \[fa-icon=(?:(?P<iconStyle>solid|regular|brands):)?(?P<iconName>[a-z0-9][a-z0-9-]{0,63})\]
   | \[ (?P<reviewsCurrent>reviews) [\x20\t]+ page=current [\x20\t]* \]
   | \[(?P<shopTag>shop(?:-[a-z][a-z-]{1,30})?)(?P<shopArgs>(?:[\x20\t]+[a-z][a-z0-9_-]*=(?:[a-z0-9_-]+|"[a-z0-9_-]+"))*)\]
@@ -673,6 +730,10 @@ function site_expand_content(string $html, array $snippets, array &$context, boo
     $index = 0;
     $expanded = preg_replace_callback(site_content_pattern($context['extensions']), static function (array $match) use ($snippets, &$context, $inline, &$index): string {
         $rendered = site_render_content_match($match, $snippets, $context);
+        $snippet = strtolower($match['snippet'] ?? '');
+        if (isset($snippets[$snippet]) || ($snippet === 'telef' && $rendered !== $match[0])) {
+            $rendered = site_phone_failover_apply($rendered, $snippet);
+        }
         if (empty($context['searching']) && $rendered !== '') {
             list($sizedComponent, $options) = site_component_match_size($match);
             $rendered = site_component_size_markup($rendered, $sizedComponent, $options);
@@ -703,6 +764,17 @@ function site_expand_content(string $html, array $snippets, array &$context, boo
 function site_render_content_match(array $match, array $snippets, array &$context): string
 {
     $searching = !empty($context['searching']);
+    if (!empty($match['phoneOptions'])) {
+        $options = site_shortcode_options(substr($match['phoneOptions'], strlen('phone')));
+        $number = site_phone_snippet_number(strtolower($options['code'] ?? ''), $snippets);
+        if ($number === '') return '';
+        $label = site_escape($options['label'] ?? $number);
+        if ($searching) return $label;
+        $class = $options['class'] ?? '';
+        $class = site_valid_snippet($class) ? ' class="' . site_escape($class) . '"' : '';
+        return site_escape($options['prefix'] ?? '') . '<a' . $class . ' href="tel:'
+            . site_escape(preg_replace('/[^0-9+]/', '', $number)) . '">' . $label . '</a>' . site_escape($options['suffix'] ?? '');
+    }
     if (!empty($match['shopWidget'])) {
         if ($searching || !empty($context['shopDescription']) || !site_shop_widgets_enabled()) return '';
         require_once site_shop_directory() . '/widgets.php';
@@ -879,7 +951,7 @@ function site_render_content_match(array $match, array $snippets, array &$contex
         $legacyLanguages = ['ru'=>'rus', 'en'=>'eng', 'uk'=>'ukr', 'pt'=>'bra'];
         return $legacyLanguages[$context['locale'] ?? ''] ?? $match[0];
     }
-    if ($name === 'telef' && !empty($context['settings']['legacyEwcCompatibility'])) {
+    if ($name === 'telef' && !isset($snippets['telef']) && !empty($context['settings']['legacyEwcCompatibility'])) {
         $phone = $snippets['tel'] ?? '';
         if ($phone === '') {
             $contacts = $context['contacts'] ?? site_contact_settings();
@@ -2181,7 +2253,7 @@ function site_render(string $file, ?string $routeBase = null, array $virtual = [
     $components['searchQuery'] = $searchQuery;
     ob_start();
     require site_template_file('layout.php');
-    echo site_phone_failover_apply(site_content_html_urls(site_place_layout_blocks((string) ob_get_clean(), $components), $base));
+    echo site_content_html_urls(site_place_layout_blocks((string) ob_get_clean(), $components), $base);
 }
 
 if (site_region_settings()['timezone'] !== 'auto') {

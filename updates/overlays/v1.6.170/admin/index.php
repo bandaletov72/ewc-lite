@@ -1539,7 +1539,7 @@ if ($auth !== null) {
                 $_SESSION['notice'] = 'Настройки сохранены.';
                 header('Location: ' . $adminUrl . '?variables=1', true, 303); exit;
             } catch (RuntimeException $exception) { $error = $exception->getMessage(); }
-        } elseif ($action === 'save-phone-failover' && $loggedIn && $section === 'settings') {
+        } elseif (in_array($action, ['save-phone-failover', 'check-phone-failover'], true) && $loggedIn && $section === 'settings') {
             try {
                 $phoneFailoverPath = SITE_ROOT . '/admin/.phone-failover.php';
                 $phoneFailover = site_read_record($phoneFailoverPath, 16384);
@@ -1548,7 +1548,8 @@ if ($auth !== null) {
                 }
                 $phoneFailoverEnabled = admin_input($_POST, 'phone_failover_enabled') === '1';
                 $phoneFailoverUrl = trim(admin_input($_POST, 'phone_failover_url'));
-                $phoneFailoverMarker = trim(admin_input($_POST, 'phone_failover_marker'));
+                $phoneFailoverMarker = trim(admin_input($_POST, 'phone_failover_normal_marker'));
+                if ($phoneFailoverMarker === '') $phoneFailoverMarker = '0';
                 $phoneFailoverParts = parse_url($phoneFailoverUrl);
                 parse_str((string) ($phoneFailoverParts['query'] ?? ''), $phoneFailoverQuery);
                 $phoneFailoverSite = $phoneFailoverQuery['site'] ?? '';
@@ -1559,22 +1560,44 @@ if ($auth !== null) {
                     || isset($phoneFailoverParts['user']) || isset($phoneFailoverParts['pass'])
                     || isset($phoneFailoverParts['port']) && (int) $phoneFailoverParts['port'] !== 443
                     || ($phoneFailoverParts['path'] ?? '') !== '/yosh/achtung/read.php'
-                    || !is_string($phoneFailoverSite) || !preg_match('/\A[a-z0-9.-]{1,253}\z/i', $phoneFailoverSite)
+                    || !is_string($phoneFailoverSite) || site_phone_failover_domain($phoneFailoverSite) === ''
+                    || site_phone_failover_domain($phoneFailoverSite) !== site_phone_failover_domain(site_host())
                     || strpos($phoneFailoverUrl, '#') !== false
                 ))) {
-                    throw new RuntimeException('Укажите HTTPS-адрес read.php на www.door.ru с параметром site=домен.');
+                    throw new RuntimeException('Укажите HTTPS-адрес read.php на www.door.ru с текущим доменом в параметре site.');
                 }
-                if ($phoneFailoverEnabled && ($phoneFailoverUrl === '' || $phoneFailoverMarker === '' || strlen($phoneFailoverMarker) > 160)) {
-                    throw new RuntimeException('Для включения укажите адрес проверки и уникальный маркер аварийного режима.');
+                if (($phoneFailoverEnabled || $action === 'check-phone-failover') && $phoneFailoverUrl === '') {
+                    throw new RuntimeException('Укажите адрес проверки аварийного режима.');
                 }
-                if (strpos($phoneFailoverMarker, "\0") !== false) throw new RuntimeException('Маркер содержит недопустимые символы.');
-                $phoneFailover = ['enabled'=>$phoneFailoverEnabled, 'url'=>$phoneFailoverUrl,
-                    'alarmMarker'=>$phoneFailoverMarker, 'interval'=>300, 'updatedAt'=>time()];
-                $phoneFailoverLock = admin_lock();
-                try { admin_write_record($phoneFailoverPath, $phoneFailover, 16384); }
-                finally { fclose($phoneFailoverLock); }
-                $_SESSION['notice'] = 'Настройки аварийной подмены телефонов сохранены.';
-                header('Location: ' . $settingsUrl, true, 303); exit;
+                if (strlen($phoneFailoverMarker) > 160 || preg_match('/[\x00-\x1f\x7f]/', $phoneFailoverMarker)) {
+                    throw new RuntimeException('Проверьте маркер отсутствия аварии.');
+                }
+                if ($action === 'check-phone-failover') {
+                    $savedMarker = trim((string) ($phoneFailover['normalMarker'] ?? ''));
+                    $usesSavedSettings = !empty($phoneFailover['enabled'])
+                        && $phoneFailoverUrl === ($phoneFailover['url'] ?? '')
+                        && $phoneFailoverMarker === ($savedMarker !== '' ? $savedMarker : '0');
+                    if ($usesSavedSettings) {
+                        $state = site_phone_failover_state(true);
+                        $replacements = $state['failed'] ? null : $state['replacements'];
+                    } else {
+                        $response = site_phone_failover_fetch($phoneFailoverUrl);
+                        $replacements = $response === null ? null : site_phone_failover_parse($response, $phoneFailoverMarker, site_host());
+                    }
+                    $phoneFailoverProbe = [
+                        'url'=>$phoneFailoverUrl,
+                        'marker'=>$phoneFailoverMarker,
+                        'replacements'=>$replacements,
+                    ];
+                } else {
+                    $phoneFailover = ['enabled'=>$phoneFailoverEnabled, 'url'=>$phoneFailoverUrl,
+                        'normalMarker'=>$phoneFailoverMarker, 'interval'=>300, 'updatedAt'=>time()];
+                    $phoneFailoverLock = admin_lock();
+                    try { admin_write_record($phoneFailoverPath, $phoneFailover, 16384); }
+                    finally { fclose($phoneFailoverLock); }
+                    $_SESSION['notice'] = 'Настройки аварийной подмены телефонов сохранены.';
+                    header('Location: ' . $settingsUrl . '#phone-failover-title', true, 303); exit;
+                }
             } catch (RuntimeException $exception) { $error = $exception->getMessage(); }
         } elseif ($action === 'save-settings' && $loggedIn && $section === 'settings') {
             foreach (['name', 'description', 'footer'] as $name) {
