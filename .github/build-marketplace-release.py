@@ -59,6 +59,13 @@ if not all(path == 'shop/index.php' or any(regex.fullmatch(path)
            for regex in [module_pattern, engine_pattern, docs_pattern]) for path in files):
     raise SystemExit('Unexpected overlay path')
 module = {path.removeprefix('admin/'): data for path, data in files.items() if module_pattern.fullmatch(path)}
+if not module:
+    # An engine-only overlay keeps the complete Marketplace module from its release base.
+    with ZipFile(full_base) as base:
+        for name in base.namelist():
+            if name.startswith('php-site/') and module_pattern.fullmatch(name.removeprefix('php-site/')):
+                module[name.removeprefix('php-site/admin/')] = base.read(name)
+
 for path, data in module.items():
     if not path.endswith('.php'):
         continue
@@ -67,8 +74,11 @@ for path, data in module.items():
         if required not in module:
             raise SystemExit(f'Marketplace package is missing {required}, required by {path}')
 engine = {path: data for path, data in files.items() if engine_pattern.fullmatch(path) and path != 'update.php'}
-for path, expected in [('app/version.php', version), ('admin/shop/version.php', shop_version)]:
-    if f"return '{expected}';".encode() not in files[path]:
+for path, expected, data in [
+    ('app/version.php', version, files.get('app/version.php', b'')),
+    ('admin/shop/version.php', shop_version, module.get('shop/version.php', b'')),
+]:
+    if f"return '{expected}';".encode() not in data:
         raise SystemExit(f'Unexpected version in {path}')
 
 target.mkdir(parents=True, exist_ok=True)
