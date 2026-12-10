@@ -172,6 +172,8 @@ Elige idiomas, moneda, formatos y zona horaria en ajustes regionales. Guarda ind
 
 ### Formularios, solicitudes e integraciones
 
+El campo Archivo admite hasta cinco archivos por envío. Descárguelos desde el mensaje en el panel de administración. JPG, PNG, XLS, DOC, DOCX, XLSX, ZIP, 7Z, PDF · ≤ 5 MB
+
 Configura claves de Google reCAPTCHA v2 globales o por formulario. Mensajes y llamadas muestran 20 entradas y priorizan las no leídas. Integraciones incluye Zadarma, Telegram, analítica y mapas Google o Yandex con agrupación opcional. El cuadro de bibliotecas prueba la versión activa y muestra el código. CodeMirror ofrece Auto, HTML, CSS, JS, PHP y RAW.
 
 ```text

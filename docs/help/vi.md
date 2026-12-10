@@ -172,6 +172,8 @@ Trong cài đặt khu vực, chọn ngôn ngữ quản trị và trang web, ti�
 
 ### Biểu mẫu, yêu cầu và tích hợp
 
+Trường Tệp cho phép đính kèm tối đa năm tệp mỗi lần gửi. Tải tệp xuống từ tin nhắn trong trang quản trị. JPG, PNG, XLS, DOC, DOCX, XLSX, ZIP, 7Z, PDF · ≤ 5 MB
+
 Cài đặt CAPTCHA chung nhận khóa Google reCAPTCHA v2 và có thể áp dụng cho mọi biểu mẫu thường; vẫn có cấu hình riêng. Tin nhắn và yêu cầu gọi lại hiện 20 mục mỗi trang, chưa đọc ở trên. Tích hợp gồm Zadarma, Telegram, phân tích và bản đồ Google hoặc Yandex với cụm điểm tùy chọn. Hộp thoại thư viện thử phiên bản đang dùng và hiển thị mã chèn. CodeMirror có Tự động, HTML, CSS, JS, PHP và RAW.
 
 ```text

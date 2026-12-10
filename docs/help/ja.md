@@ -172,6 +172,8 @@ CAPTCHA、地図、電話、分析の設定に公式案内へのリンクを追�
 
 ### フォーム・依頼・連携
 
+ファイル欄では、1回の送信で最大5件を添付できます。管理画面のメッセージからダウンロードできます。 JPG, PNG, XLS, DOC, DOCX, XLSX, ZIP, 7Z, PDF · ≤ 5 MB
+
 CAPTCHA の共通設定に Google reCAPTCHA v2 のキーを入力します。フォームごとの設定も可能です。メッセージと折り返し依頼は未読順で一ページに20件表示されます。連携では Zadarma、Telegram、分析、Google または Yandex の地図とクラスタリングを設定できます。ライブラリはライトボックスでテストし、挿入コードを確認できます。CodeMirror は自動、HTML、CSS、JS、PHP、RAW に対応します。
 
 ```text

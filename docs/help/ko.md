@@ -172,6 +172,8 @@ CAPTCHA, 지도, 전화, 분석 설정에 공식 링크가 있습니다. 콜백 
 
 ### 양식·요청·연동
 
+파일 필드는 제출당 최대 5개를 첨부할 수 있습니다. 관리자 패널의 메시지에서 다운로드할 수 있습니다. JPG, PNG, XLS, DOC, DOCX, XLSX, ZIP, 7Z, PDF · ≤ 5 MB
+
 CAPTCHA 설정에서 Google reCAPTCHA v2 공통 키를 관리하고 양식별로도 설정할 수 있습니다. 메시지와 콜백 요청은 읽지 않은 항목부터 한 페이지에 20개씩 표시됩니다. 연동에서 Zadarma, Telegram, 분석 도구 및 Google 또는 Yandex 지도와 클러스터를 설정합니다. 라이브러리 라이트박스에서 현재 버전을 테스트하고 삽입 코드를 확인합니다. CodeMirror에는 자동, HTML, CSS, JS, PHP, RAW 모드가 있습니다.
 
 ```text

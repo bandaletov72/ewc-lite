@@ -172,6 +172,8 @@ Les paramètres régionaux définissent les langues, la devise, le fuseau et les
 
 ### Formulaires, demandes et intégrations
 
+Le champ Fichier accepte jusqu’à cinq fichiers par envoi. Téléchargez-les depuis le message dans l’administration. JPG, PNG, XLS, DOC, DOCX, XLSX, ZIP, 7Z, PDF · ≤ 5 MB
+
 Configurez Google reCAPTCHA v2 dans les réglages CAPTCHA, globalement ou par formulaire. Messages et rappels affichent 20 entrées par page, les non lus en premier. Intégrations propose Zadarma, Telegram, les statistiques et les cartes Google ou Yandex avec regroupement facultatif. La fenêtre des bibliothèques teste la version active et affiche le code. CodeMirror propose Auto, HTML, CSS, JS, PHP et RAW.
 
 ```text
