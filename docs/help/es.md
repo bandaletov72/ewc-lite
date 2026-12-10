@@ -172,6 +172,8 @@ Elige idiomas, moneda, formatos y zona horaria en ajustes regionales. Guarda ind
 
 ### Formularios, solicitudes e integraciones
 
+Con el consentimiento para analítica, EWC conserva durante 30 días los parámetros UTM de la última visita de campaña. Los correos predeterminados de los formularios los incluyen automáticamente. Inserta `[utm]` en las plantillas personalizadas.
+
 El campo Archivo admite hasta cinco archivos por envío. Descárguelos desde el mensaje en el panel de administración. JPG, PNG, XLS, DOC, DOCX, XLSX, ZIP, 7Z, PDF · ≤ 5 MB
 
 Configura claves de Google reCAPTCHA v2 globales o por formulario. Mensajes y llamadas muestran 20 entradas y priorizan las no leídas. Integraciones incluye Zadarma, Telegram, analítica y mapas Google o Yandex con agrupación opcional. El cuadro de bibliotecas prueba la versión activa y muestra el código. CodeMirror ofrece Auto, HTML, CSS, JS, PHP y RAW.

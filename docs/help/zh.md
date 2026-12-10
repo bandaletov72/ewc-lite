@@ -172,6 +172,8 @@ $var = translit("Москва"); // Moskva
 
 ### 表格、应用程序和集成
 
+访客同意分析后，EWC 会保存最近一次广告访问的 UTM 参数 30 天。默认的表单邮件会自动包含这些参数。自定义邮件模板可在所需位置插入 `[utm]`。
+
 文件字段支持每次提交最多五个附件，可在管理后台的消息中下载。 JPG, PNG, XLS, DOC, DOCX, XLSX, ZIP, 7Z, PDF · ≤ 5 MB
 
 “设置 → CAPTCHA”设置 Google reCAPTCHA v2 公钥并启用对所有常规表单的保护。表格中仍然提供单个表格的选项。每页有 20 条消息和回调，未读位于顶部。在“集成”中，配置了 Zadarma、Telegram、分析和 Google 或 Yandex 地图。页面中的点被分组在一张地图上；可以关闭集群。库灯箱检查活动版本并使嵌入代码可用。 CodeMirror 单独包含，支持 Auto、HTML、CSS、JS、PHP 和 RAW。
