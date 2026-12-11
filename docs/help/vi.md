@@ -176,6 +176,8 @@ Khi khách đồng ý cho phép phân tích, EWC lưu tham số UTM của lượ
 
 Trường Tệp cho phép đính kèm tối đa năm tệp mỗi lần gửi. Tải tệp xuống từ tin nhắn trong trang quản trị. JPG, PNG, XLS, DOC, DOCX, XLSX, ZIP, 7Z, PDF · ≤ 5 MB Nút chọn tệp sử dụng màu nhấn của giao diện trang web.
 
+Đăng ký cặp khóa cho loại reCAPTCHA v2 đã chọn. Chế độ ẩn kiểm tra khi gửi biểu mẫu. Nếu không có cặp khóa riêng, biểu mẫu sử dụng cài đặt CAPTCHA chung. CAPTCHA đã được bật. Hãy nhập khóa trang web và khóa bí mật.
+
 Tiện ích reCAPTCHA tự động theo giao diện sáng hoặc tối của trang. Tệp đính kèm trong email giữ nguyên phần mở rộng.
 
 Cài đặt CAPTCHA chung nhận khóa Google reCAPTCHA v2 và có thể áp dụng cho mọi biểu mẫu thường; vẫn có cấu hình riêng. Tin nhắn và yêu cầu gọi lại hiện 20 mục mỗi trang, chưa đọc ở trên. Tích hợp gồm Zadarma, Telegram, phân tích và bản đồ Google hoặc Yandex với cụm điểm tùy chọn. Hộp thoại thư viện thử phiên bản đang dùng và hiển thị mã chèn. CodeMirror có Tự động, HTML, CSS, JS, PHP và RAW.

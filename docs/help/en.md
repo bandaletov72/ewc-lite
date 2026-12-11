@@ -176,6 +176,8 @@ With analytics consent, EWC keeps the most recent campaign’s UTM parameters fo
 
 The File field accepts up to five files per submission. Download them from the message in the admin panel. JPG, PNG, XLS, DOC, DOCX, XLSX, ZIP, 7Z, PDF · ≤ 5 MB The file picker button uses the site theme’s accent color.
 
+Register a key pair for the selected reCAPTCHA v2 type. Invisible reCAPTCHA runs on submission. Without its own key pair, the form uses the global CAPTCHA settings. CAPTCHA is enabled. Enter the site key and the secret key.
+
 The reCAPTCHA widget automatically follows the page’s light or dark color scheme. Email attachments keep their file extensions.
 
 Settings → CAPTCHA configures shared Google reCAPTCHA v2 keys and can require CAPTCHA for all standard forms. Individual settings remain under Forms. Messages and callbacks list unread items first, 20 per page. Integrations includes Zadarma, Telegram, analytics and Google or Yandex maps. Map points share one map, with optional clustering. The library lightbox tests the active version and shows insertion code. Enable CodeMirror to select Auto, HTML, CSS, JS, PHP or RAW.

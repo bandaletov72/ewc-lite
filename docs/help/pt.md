@@ -176,6 +176,8 @@ Com o consentimento para análise, o EWC conserva durante 30 dias os parâmetros
 
 O campo Ficheiro aceita até cinco ficheiros por envio. Descarregue-os na mensagem no painel de administração. JPG, PNG, XLS, DOC, DOCX, XLSX, ZIP, 7Z, PDF · ≤ 5 MB O botão de seleção de ficheiros usa a cor de destaque do tema do site.
 
+Registe um par de chaves para o tipo de reCAPTCHA v2 selecionado. O modo invisível verifica no envio. Sem um par de chaves próprio, o formulário usa as definições globais de CAPTCHA. O CAPTCHA está ativado. Introduza a chave do site e a chave secreta.
+
 O widget reCAPTCHA acompanha automaticamente o esquema de cores claro ou escuro da página. Os anexos de email mantêm as extensões dos ficheiros.
 
 Defina chaves do Google reCAPTCHA v2 globais ou por formulário. Mensagens e retornos têm 20 itens por página, com os não lidos no topo. Integrações inclui Zadarma, Telegram, métricas e mapas Google ou Yandex com agrupamento opcional. A janela das bibliotecas testa a versão ativa e traz o código. CodeMirror tem Auto, HTML, CSS, JS, PHP e RAW.
