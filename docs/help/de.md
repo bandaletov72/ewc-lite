@@ -176,6 +176,8 @@ Mit Zustimmung zur Analyse speichert EWC die UTM-Parameter des letzten Kampagnen
 
 Das Dateifeld erlaubt bis zu fünf Dateien pro Anfrage. Die Anhänge lassen sich in der Nachricht im Adminbereich herunterladen. JPG, PNG, XLS, DOC, DOCX, XLSX, ZIP, 7Z, PDF · ≤ 5 MB Die Schaltfläche zur Dateiauswahl übernimmt die Akzentfarbe des Website-Themas.
 
+Die reCAPTCHA-Anzeige folgt automatisch dem hellen oder dunklen Farbschema der Seite. E-Mail-Anhänge behalten ihre Dateiendungen.
+
 Gemeinsame Google-reCAPTCHA-v2-Schlüssel und Aktivierung stehen in den CAPTCHA-Einstellungen; Formulare bieten eigene Optionen. Nachrichten und Rückrufe stehen ungelesen zuerst mit 20 je Seite. Integrationen umfassen Zadarma, Telegram, Analytik und Google- oder Yandex-Karten mit optionalen Clustern. Der Testdialog prüft die aktive Bibliothek und zeigt Einfügecode. CodeMirror unterstützt Auto, HTML, CSS, JS, PHP und RAW.
 
 ```text

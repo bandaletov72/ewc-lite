@@ -176,6 +176,8 @@ Con el consentimiento para analítica, EWC conserva durante 30 días los paráme
 
 El campo Archivo admite hasta cinco archivos por envío. Descárguelos desde el mensaje en el panel de administración. JPG, PNG, XLS, DOC, DOCX, XLSX, ZIP, 7Z, PDF · ≤ 5 MB El botón de selección de archivos usa el color de acento del tema del sitio.
 
+El widget de reCAPTCHA sigue automáticamente el esquema de colores claro u oscuro de la página. Los archivos adjuntos al correo conservan sus extensiones.
+
 Configura claves de Google reCAPTCHA v2 globales o por formulario. Mensajes y llamadas muestran 20 entradas y priorizan las no leídas. Integraciones incluye Zadarma, Telegram, analítica y mapas Google o Yandex con agrupación opcional. El cuadro de bibliotecas prueba la versión activa y muestra el código. CodeMirror ofrece Auto, HTML, CSS, JS, PHP y RAW.
 
 ```text
