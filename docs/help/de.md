@@ -174,7 +174,7 @@ Wählen Sie Sprachen, Währung, Zahlen-, Datums- und Zeitformate sowie Zeitzone 
 
 Mit Zustimmung zur Analyse speichert EWC die UTM-Parameter des letzten Kampagnenbesuchs 30 Tage lang. Standardmails von Formularen enthalten sie automatisch. Platzieren Sie in eigenen Mailvorlagen den Platzhalter `[utm]` an der gewünschten Stelle.
 
-Das Dateifeld erlaubt bis zu fünf Dateien pro Anfrage. Die Anhänge lassen sich in der Nachricht im Adminbereich herunterladen. JPG, PNG, XLS, DOC, DOCX, XLSX, ZIP, 7Z, PDF · ≤ 5 MB
+Das Dateifeld erlaubt bis zu fünf Dateien pro Anfrage. Die Anhänge lassen sich in der Nachricht im Adminbereich herunterladen. JPG, PNG, XLS, DOC, DOCX, XLSX, ZIP, 7Z, PDF · ≤ 5 MB Die Schaltfläche zur Dateiauswahl übernimmt die Akzentfarbe des Website-Themas.
 
 Gemeinsame Google-reCAPTCHA-v2-Schlüssel und Aktivierung stehen in den CAPTCHA-Einstellungen; Formulare bieten eigene Optionen. Nachrichten und Rückrufe stehen ungelesen zuerst mit 20 je Seite. Integrationen umfassen Zadarma, Telegram, Analytik und Google- oder Yandex-Karten mit optionalen Clustern. Der Testdialog prüft die aktive Bibliothek und zeigt Einfügecode. CodeMirror unterstützt Auto, HTML, CSS, JS, PHP und RAW.
 
