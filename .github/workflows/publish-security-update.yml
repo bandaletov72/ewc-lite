@@ -116,12 +116,14 @@ jobs:
           gh auth setup-git --hostname github.com
           git push origin HEAD:refs/heads/main
 
+          cp install.php Install.md migration.md "$assets/"
           jq -r '.notes' updates/security-release.json > "$assets/release-notes.txt"
           release_assets=("$assets/ewc-lite.zip" "$assets/ewc-lite.zip.sig" \
             "$assets/ewc-lite-update.zip" "$assets/ewc-lite-update.zip.sig" \
             "$assets/php-site.zip" "$assets/php-site.zip.sig" \
             "$assets/php-site-update.zip" "$assets/php-site-update.zip.sig" \
-            "$assets/forum.zip" "$assets/forum.zip.sig")
+            "$assets/forum.zip" "$assets/forum.zip.sig" \
+            "$assets/install.php" "$assets/Install.md" "$assets/migration.md")
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse HEAD)" --latest \
               --title "EWC Lite security update $SECURITY_VERSION" --notes-file "$assets/release-notes.txt" "${release_assets[@]}"

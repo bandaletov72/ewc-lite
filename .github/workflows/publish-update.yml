@@ -199,6 +199,7 @@ jobs:
               metadata["themes"] = themes
           Path("updates/latest.json").write_text(json.dumps(metadata, ensure_ascii=False) + "\n")
           PYTHON
+          cp install.php Install.md migration.md "$assets/"
           jq -r '.notes // "Full package, update archive and signature."' updates/release.json > "$assets/release-notes.txt"
           git add -- "$signature" updates/latest.json
           if ! git diff --cached --quiet; then
@@ -209,6 +210,7 @@ jobs:
           fi
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             release_assets=("$assets/ewc-lite.zip" "$assets/ewc-lite-update.zip" "$assets/ewc-lite-update.zip.sig" "$assets/php-site-update.zip" "$assets/php-site-update.zip.sig")
+            release_assets+=("$assets/install.php" "$assets/Install.md" "$assets/migration.md")
             if [[ -f "$assets/marketplace.zip" ]]; then
               release_assets+=("$assets/ewc-lite.zip.sig" "$assets/marketplace.zip" "$assets/marketplace.zip.sig")
               release_assets+=("$assets/forum.zip" "$assets/forum.zip.sig")
