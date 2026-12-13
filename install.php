@@ -311,11 +311,24 @@ function ewc_install_component_archive(string $url, callable $install, callable 
     }
 }
 
-function ewc_install_brand(): void
+function ewc_install_defaults(): void
 {
     require_once __DIR__ . '/admin/branding.php';
     $lock = admin_lock();
     try {
+        $citiesFile = site_content_record(SITE_CITIES_FILE);
+        if (!is_file($citiesFile)) {
+            $cities = site_cities();
+            if (isset($cities['moscow'])) {
+                admin_write_record($citiesFile, ['moscow' => $cities['moscow']], SITE_CITIES_LIMIT);
+            }
+        }
+        $settingsFile = site_content_record(SITE_SETTINGS_FILE);
+        $settings = site_read_record($settingsFile, 524288);
+        if (!array_key_exists('searchMode', $settings)) {
+            $settings['searchMode'] = 'compact';
+            admin_write_record($settingsFile, $settings, 524288);
+        }
         if (!is_file(SITE_BRAND_FILE)) {
             admin_write_record(SITE_BRAND_FILE, [
                 'logo' => admin_brand_write('logo', EWC_INSTALL_LOGO, 'ewc-lite.svg', 'svg'),
@@ -547,7 +560,7 @@ try {
                 if ($pending['choices']) {
                     ewc_install_components($pending['tag'], $pending['choices'], $componentWords, $report);
                 }
-                ewc_install_brand();
+                ewc_install_defaults();
                 $report('admin');
                 $_SESSION['ewcInstallSetup'][$scope] = admin_make_setup_code();
                 unset($_SESSION['ewcInstallPending'][$scope]);
@@ -622,15 +635,20 @@ label{display:block;margin:.7rem 0}input,button{box-sizing:border-box;font:inher
 .installer-field{position:relative;display:block}.installer-field input{padding-left:2.55rem;padding-right:2.8rem;min-height:2.9rem}
 .installer-field>svg,.installer-eye svg{width:1.15rem;height:1.15rem;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .installer-field>svg{position:absolute;top:50%;left:.8rem;transform:translateY(-50%);pointer-events:none;color:#466c58}
-button.installer-eye{position:absolute;right:.3rem;top:50%;transform:translateY(-50%);margin:0;padding:.4rem;background:transparent;color:#235844;line-height:0}
-.installer-eye:hover,.installer-eye:focus-visible{background:#e5f1e9}.installer-eye .slash{visibility:hidden}.installer-eye[aria-pressed=true] .slash{visibility:visible}
+button.installer-eye{position:absolute;right:.3rem;top:50%;transform:translateY(-50%);display:grid;place-items:center;width:2.4rem;height:2.4rem;margin:0;padding:0;border:0;background:transparent;color:var(--accent,#235844);cursor:pointer}
+button.installer-eye[hidden]{display:none}
+button.installer-eye:hover{background:var(--wash,#e5f1e9)}
+button.installer-eye:focus:not(:focus-visible){outline:none}
+button.installer-eye:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
+.installer-eye svg{width:1.35rem;height:1.35rem;stroke-width:2}
+.installer-eye .slash{visibility:hidden}.installer-eye[aria-pressed=true] .slash{visibility:visible}
 .installer-progress{margin-block:1.3rem}.installer-progress progress{width:100%;height:1.15rem;accent-color:#1a5d44}.installer-progress p{margin-block:.45rem}.installer-progress ol{margin-block:.5rem}
 input:not([type=checkbox]){display:block;width:100%;margin-top:.25rem;border:1px solid #5b7767;border-radius:.35rem}fieldset{border:1px solid #b7c9bd;border-radius:.55rem;margin:0 0 .65rem}fieldset input{accent-color:#1a5d44}button{margin:.5rem .5rem 0 0;background:#1a5d44;color:white;border:0;border-radius:.35rem}button:disabled{background:#465b51}
 [role=alert]{padding:.6rem;border-left:3px solid #a13227;background:#fff0ed}.passed{color:#17643e}.failed{color:#a13227}
 body{color:var(--ink,#1a2e26);background:var(--paper,#f2f7f3)}main{background:var(--surface,#fff);border-color:var(--line,#b7c9bd)}
-.installer-controls{display:flex;align-items:flex-start;gap:.2rem}.installer-language summary,.installer-language a,.installer-eye,.installer-field>svg{color:var(--accent,#235844)}
+.installer-controls{display:flex;align-items:flex-start;gap:.2rem}.installer-language summary,.installer-language a,.installer-field>svg{color:var(--accent,#235844)}
 .installer-language ul{background:var(--surface,#fff);border-color:var(--line,#b7c9bd)}
-.installer-language a:hover,.installer-language a:focus-visible,.installer-language a[aria-current],.installer-language summary:hover,.installer-language summary:focus-visible,.installer-eye:hover,.installer-eye:focus-visible,.installer-theme:hover,.installer-theme:focus-visible{background:var(--wash,#e5f1e9)}
+.installer-language a:hover,.installer-language a:focus-visible,.installer-language a[aria-current],.installer-language summary:hover,.installer-language summary:focus-visible,.installer-theme:hover,.installer-theme:focus-visible{background:var(--wash,#e5f1e9)}
 input:not([type=checkbox]){background:var(--surface,#fff);border-color:var(--line,#b7c9bd);color:inherit}fieldset{border-color:var(--line,#b7c9bd)}
 .passed{color:light-dark(#17643e,#a9e2c6)}.failed{color:light-dark(#a13227,#ffb7a9)}[role=alert]{background:light-dark(#fff0ed,#512e28)}
 button.installer-theme{margin:0;padding:.48rem;background:transparent;color:var(--accent,#235844);line-height:0}.installer-theme svg{width:1.2rem;height:1.2rem;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
@@ -730,6 +748,9 @@ themeButton.addEventListener('click', () => {
 document.querySelectorAll('.installer-eye').forEach(button => {
     const input = document.getElementById(button.getAttribute('aria-controls'));
     button.hidden = false;
+    button.addEventListener('mousedown', event => {
+        if (event.button === 0) event.preventDefault();
+    });
     button.addEventListener('click', () => {
         const showing = input.type === 'password';
         input.type = showing ? 'text' : 'password';
