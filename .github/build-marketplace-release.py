@@ -51,7 +51,7 @@ engine_pattern = re.compile(
     r'(?:app/(?:extensions/)?|admin/)[a-z][a-z0-9_-]*\.php|templates/(?:(?:components|iblock)/)?[a-z][a-z0-9_-]*\.php'
     r'|templates/(?:css/site\.css|js/(?:site|admin)\.js)|form/index\.php|router\.php|update\.php|\.htaccess'
 )
-docs_pattern = re.compile(r'docs/(?:legacy-[a-z-]+\.md|content-api\.md|dezinfektori\.md|marketplace\.md|admin-faq(?:\.en)?\.md|zx-spectrum\.md|licenses/(?:minzx-LICENSE|zx-floppy-sound-NOTICE|zx-rom-NOTICE)\.txt|help/(?:[a-z]{2}/)?[A-Za-z0-9-]+\.md)|admin/languages/zh\.php|README\.md')
+docs_pattern = re.compile(r'docs/(?:installation\.md|migration\.md|legacy-[a-z-]+\.md|content-api\.md|dezinfektori\.md|marketplace\.md|admin-faq(?:\.en)?\.md|zx-spectrum\.md|licenses/(?:minzx-LICENSE|zx-floppy-sound-NOTICE|zx-rom-NOTICE)\.txt|help/(?:[a-z]{2}/)?[A-Za-z0-9-]+\.md)|admin/languages/zh\.php|README\.md')
 files = {file.relative_to(overlay).as_posix(): file.read_bytes() for file in overlay.rglob('*') if file.is_file()}
 if private_paths.intersection(files):
     raise SystemExit('Private modules must not be included in the public CMS overlay')
