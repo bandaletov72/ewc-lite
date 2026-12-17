@@ -21,7 +21,7 @@ def status(resp,expected):
     return resp
 def csrf(html):
     return re.search(r'name="csrf" value="([^"]+)',html)[1]
-callback='https://connector.example.com/connect/callback'
+callback=os.environ.get('EWC_TEST_CALLBACK', 'https://connector.example.com/connect/callback')
 def flow(write=False,login=False):
     state=secrets.token_hex(32); verifier=secrets.token_hex(32)
     challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
@@ -33,7 +33,7 @@ def flow(write=False,login=False):
         loc=status(send('/admin/',{'action':'login','csrf':csrf(page),'username':'fixtureadmin','password':'local-fixture-9415'}),303)[1]['location']
         assert loc=='/admin/?chatgpt-connect=1',loc
         page=status(send(loc),200)[2]
-    assert 'connector.example.com' in page
+    assert urlsplit(callback).hostname in page
     status(send('/admin/?chatgpt-connect=1',{'csrf':'fake','chatgpt_action':'approve'}),403)
     body={'csrf':csrf(page),'chatgpt_action':'approve'}
     if write: body['access']='write'

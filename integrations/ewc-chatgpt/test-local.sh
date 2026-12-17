@@ -9,6 +9,7 @@ pid=
 trap '[ -z "$pid" ] || kill "$pid" 2>/dev/null || true; rm -rf "$tmp"' EXIT
 unzip -q "$archive" -d "$tmp"
 cd "$tmp/php-site"
+export EWC_TEST_CALLBACK=${EWC_TEST_CALLBACK:-https://connector.example.com/connect/callback}
 "$php" <<'PHP'
 <?php
 define('SITE_ROOT', getcwd());
@@ -16,7 +17,7 @@ require SITE_ROOT.'/app/site.php';
 require SITE_ROOT.'/admin/files.php';
 require SITE_ROOT.'/admin/access.php';
 admin_write_record(SITE_ROOT.'/admin/.access.php', ['user'=>'fixtureadmin','password'=>password_hash('local-fixture-9415',PASSWORD_BCRYPT)]);
-admin_write_record(SITE_ROOT.'/admin/.chatgpt-connect.php',['callback'=>'https://connector.example.com/connect/callback']);
+admin_write_record(SITE_ROOT.'/admin/.chatgpt-connect.php',['callback'=>getenv('EWC_TEST_CALLBACK')]);
 admin_write_record(SITE_ROOT.'/data/content-api.php',['hash'=>hash('sha256','ewc_'.str_repeat('e',64)),'access'=>'read','gpt'=>true,'preview_key'=>str_repeat('a',64)]);
 PHP
 port=28849

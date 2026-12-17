@@ -9,7 +9,8 @@ const EWC_CHATGPT_CLIENT = 'ewc-lite-cms-admin';
 function ewc_chatgpt_callback(): string
 {
     $url = site_read_record(EWC_CHATGPT_CONFIG, 4096)['callback'] ?? '';
-    return is_string($url) && preg_match('~\Ahttps://[a-z0-9.-]+/connect/callback\z~', $url) ? $url : '';
+    return is_string($url) && ($url === 'https://eurowebcart.ru/ewc-mcp/settings'
+        || preg_match('~\Ahttps://[a-z0-9.-]+/connect/callback\z~', $url)) ? $url : '';
 }
 
 function ewc_chatgpt_b64(string $bytes): string
