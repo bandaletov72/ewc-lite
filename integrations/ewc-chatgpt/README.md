@@ -1,0 +1,15 @@
+# EWC Lite 1.6.182 candidate: external sign-in for ChatGPT
+Base: the published EWC Lite 1.6.181 archive. This is the CMS side of the change, not the public ChatGPT plugin itself.
+
+A user starts the connection from the plugin and signs into EWC's own admin panel. EWC asks for explicit permission to read the site, with an unchecked option to allow edits. The plugin never asks for an admin password or REST API key. It exchanges a single-use two-minute authorization code over HTTPS using PKCE S256 and receives a site-bound, 24-hour access token. Existing REST clients and keys remain separate. The admin can revoke the site's plugin grants at `admin/?chatgpt-connect=1`. Page, table, product and photo writes continue to use separate EWC preview and confirmation checks; raw PATCH is unavailable to the new credential.
+
+## Hosting configuration (off by default)
+1. Use a disposable demo; install the candidate there only after normal CMS validation. Leave existing private integrations unchanged.
+2. In the demo installation create the local EWC data record `admin/.chatgpt-connect.php` in the standard PHP record format (`SITE_RECORD_HEADER` followed by JSON). Set its sole `callback` value to the exact HTTPS `/connect/callback` endpoint hosted by the authorized MCP gateway. Do not include production configuration or credentials in Git, ZIPs, or reviewer notes.
+3. The server-side client is `ewc-lite-cms-admin`. From the already authenticated plugin browser, generate owner-bound, one-use state and a PKCE verifier. Send the user to `admin/?chatgpt-connect=1` with `response_type=code`, `client_id`, `redirect_uri`, `state`, `code_challenge` and `code_challenge_method=S256`. After the user approves, check state and exchange the code at `admin/chatgpt-token.php` using an HTTPS form POST with `grant_type=authorization_code`, `client_id`, `redirect_uri`, `code` and `code_verifier`. Keep access tokens server-side, encrypted and bound to the conversation account and chosen site; do not follow redirects on the token or API requests. Each deployment must allow only its intended demo or verified registered sites.
+4. Verify the app against the exact MCP URL in the public submission. In a sandbox, verify homepage and price read, JPEG preview with the real ChatGPT attachment and exact original revision, unchanged page before confirmation, declined access, stale revisions, and separate accounts. Do not expose credentials in a settings form. Refresh app discovery only after the new demo and gateway work together.
+
+The build must still pass the standard PHP 7.2 / current stable matrix and signed upgrade checks before enabling the production release workflow.
+
+## Русский
+Пользователь входит в админку EWC на своём сайте и отдельно разрешает чтение или правки на 24 часа. В форме плагина нет поля для REST-ключа. Старые REST-подключения продолжают работать, а правки через плагин по-прежнему требуют предпросмотра и отдельного подтверждения. Отозвать доступ можно по адресу `admin/?chatgpt-connect=1` на том же сайте. Настройка подключения выключена до задания точного адреса обратного вызова.
