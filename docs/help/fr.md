@@ -1,5 +1,13 @@
 # Français · Eurowebcart CMS Lite
 
+## Connecter ChatGPT sans clé REST · EWC Lite 1.6.182
+
+Dans les paramètres d’EWC Lite CMS Admin, saisissez uniquement l’adresse HTTPS de l’installation. Connectez-vous sur votre site EWC Lite et accordez un accès en lecture seule ou en lecture et modification. Après l’aperçu, confirmez chaque modification séparément.
+
+La connexion expire après 24 heures. Vous pouvez la révoquer plus tôt dans l’administration d’EWC Lite. Ne saisissez ni le mot de passe du site ni une clé REST dans les paramètres du plugin.
+
+Les intégrations existantes et les actions configurées dans un GPT privé utilisent l’[API REST](../content-api.md).
+
 ## Premiers pas avec la version 1.6.58
 
 - Activez un site complet dans Modèles de design → Thèmes. Les couleurs et les polices ont leurs propres onglets. Plusieurs familles peuvent être activées et stockées localement.
@@ -534,11 +542,11 @@ Renseignez le prix précédent de chaque variante. Ajoutez des photos avec leurs
 
 Activez la commande rapide à retirer dans la fiche produit. Le bouton Commander ouvre un formulaire avec un seul champ pour le téléphone.
 
-- [REST API](../content-api.md) · Ouvrez IA → REST API pour générer une clé de lecture ou de modification des pages via HTTPS.
+- [REST API pour les intégrations existantes](../content-api.md) · Ouvrez IA → REST API pour générer une clé de lecture ou de modification des pages via HTTPS.
 - Dans les sauvegardes, développez une archive, choisissez « Supprimer la sauvegarde » et confirmez.
 
 
-- Configurez un GPT privé dans IA → REST API. La médiathèque gère les dossiers et les envois groupés. Utilisateurs gère l’inscription et la connexion.
+- La médiathèque gère les dossiers et les envois groupés. Utilisateurs gère l’inscription et la connexion.
 
 ## Obtenir les modèles Marketplace
 

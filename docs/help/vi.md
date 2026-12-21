@@ -1,5 +1,13 @@
 # Tiếng Việt · Eurowebcart CMS Lite
 
+## Kết nối ChatGPT không cần khóa REST · EWC Lite 1.6.182
+
+Chỉ nhập địa chỉ HTTPS của bản cài đặt trong phần cài đặt EWC Lite CMS Admin. Đăng nhập trên trang EWC Lite của bạn và cấp quyền chỉ đọc hoặc quyền đọc và chỉnh sửa. Sau khi xem trước, xác nhận riêng từng thay đổi trước khi lưu.
+
+Kết nối hết hạn sau 24 giờ. Bạn có thể thu hồi sớm hơn trong trang quản trị EWC Lite. Không nhập mật khẩu của trang web hoặc khóa REST vào phần cài đặt plugin.
+
+Dùng [REST API](../content-api.md) cho các tích hợp hiện có và GPT Actions được cấu hình riêng trong GPT riêng tư.
+
 ## Bắt đầu với 1.6.58
 
 - Kích hoạt trang web hoàn chỉnh trong Mẫu thiết kế → Giao diện. Màu và phông chữ có thẻ riêng. Có thể bật nhiều phông chữ và lưu bản sao cục bộ.
@@ -534,11 +542,11 @@ Thêm vào danh mục hiện tại. Cập nhật sản phẩm trùng và giữ l
 
 Bật đặt nhanh để nhận tại cửa hàng trong trình chỉnh sửa sản phẩm. Nút Đặt hàng mở biểu mẫu chỉ có trường số điện thoại.
 
-- [REST API](../content-api.md) · Trong AI → REST API, hãy tạo khóa để đọc hoặc chỉnh sửa trang qua HTTPS.
+- [REST API cho các tích hợp hiện có](../content-api.md) · Trong AI → REST API, hãy tạo khóa để đọc hoặc chỉnh sửa trang qua HTTPS.
 - Trong mục Sao lưu, mở tệp lưu trữ, chọn Xóa bản sao lưu và xác nhận.
 
 
-- Cấu hình GPT riêng tư trong AI → REST API. Thư viện hỗ trợ thư mục và tải hàng loạt. Mục Người dùng quản lý đăng ký và đăng nhập.
+- Thư viện hỗ trợ thư mục và tải hàng loạt. Mục Người dùng quản lý đăng ký và đăng nhập.
 
 ## Lấy mẫu Marketplace
 
